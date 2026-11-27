@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -107,6 +108,17 @@ public class ReportStore {
 
         List<ScanReport> list = index.computeIfAbsent(owner, k -> new ArrayList<>());
         synchronized (list) {
+            /*
+             * 同一个 id 只能有一条。
+             *
+             * 检测流程会存两次：分数算完先存一次（让 done 之后立刻能查到），
+             * 接入建议生成完再存一次（补 aiReview）。如果这里只 add，
+             * 列表里就会出现两条一模一样的报告 —— 而磁盘上始终只有一个文件（同 id 同名被覆盖），
+             * 点进去看到的内容也完全一样，用户只会觉得「怎么凭空多了一份」。
+             *
+             * 所以 save 的语义是 upsert，不是 append。
+             */
+            list.removeIf(r -> Objects.equals(report.getId(), r.getId()));
             list.add(0, report);
             while (list.size() > MAX_PER_OWNER) {
                 ScanReport oldest = list.remove(list.size() - 1);

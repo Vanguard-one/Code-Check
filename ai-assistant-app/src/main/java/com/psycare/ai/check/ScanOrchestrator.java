@@ -225,6 +225,18 @@ public class ScanOrchestrator {
         } catch (RuntimeException ignored) {
             // 流已断开，错误帧发不出去；失败记录仍然要落库，下面继续
         }
+        /*
+         * 已经成功落盘的报告不能被「后置步骤失败」改写成 FAILED。
+         *
+         * 分数、清单、done 帧在 AI 阶段之前就都发出去了，用户已经看到一份完整报告；
+         * 此时若因为生成建议出错而把记录标成失败，历史里就会出现「明明看过 91 分，
+         * 列表却显示检测失败」的矛盾。宁可保留原报告，把问题记在日志里。
+         */
+        if ("SUCCESS".equals(report.getStatus())) {
+            log.warn("检测已成功，后续步骤失败但保留原报告: id={} code={} msg={}",
+                    report.getId(), code, text);
+            return;
+        }
         try {
             report.setStatus("FAILED");
             report.setErrorMsg(text);
