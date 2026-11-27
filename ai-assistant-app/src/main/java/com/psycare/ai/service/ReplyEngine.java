@@ -39,15 +39,18 @@ public class ReplyEngine {
     private final ConsultSessionService sessionService;
     private final LlmAdapter adapter;
     private final AiAssistantProperties properties;
+    private final RepoAssistantPrompt prompt;
     private final ObjectMapper mapper;
 
     public ReplyEngine(ConsultSessionService sessionService,
                        LlmAdapter adapter,
                        AiAssistantProperties properties,
+                       RepoAssistantPrompt prompt,
                        ObjectMapper mapper) {
         this.sessionService = sessionService;
         this.adapter = adapter;
         this.properties = properties;
+        this.prompt = prompt;
         this.mapper = mapper;
     }
 
@@ -61,7 +64,8 @@ public class ReplyEngine {
 
         LlmAdapter.Request request = new LlmAdapter.Request(
                 session.getId(), content, userTurns, session.getStage(),
-                sessionService.lastAiContent(session), sessionService.historySize(session));
+                sessionService.lastAiContent(session), sessionService.historySize(session),
+                prompt.text());
         LlmAdapter.Reply reply = adapter.plan(request);
 
         // 危机短路 INPUT 时居民消息也要打 crisis_flag=1：
@@ -148,6 +152,8 @@ public class ReplyEngine {
         m.put("userMessageId", userMessageId);
         m.put("traceId", "mock-" + UUID.randomUUID().toString().substring(0, 8));
         m.put("model", adapter.modelName());
+        // 哪一版提示词产出的这条回复：改提示词后从日志能直接对回去，不用靠时间猜
+        m.put("promptVersion", prompt.version());
         m.put("stage", session.getStage());
         m.put("stageLabel", ConsultSessionService.stageLabel(session.getStageStep()));
         m.put("stageStep", session.getStageStep());

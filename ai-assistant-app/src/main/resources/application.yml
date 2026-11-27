@@ -6,6 +6,11 @@
 #   - POST /api/scan                流式检测（SSE：meta / stage / finding / done / error）
 #   - GET  /api/reports             当前 owner 的历史报告摘要
 #   - GET  /api/reports/{id}        单份报告详情
+#   - DELETE /api/reports           清空当前 owner 的全部历史报告
+#   - GET  /api/assistant/prompt    AI 小助手实际使用的系统提示词（含版本号）
+#
+# AI 小助手的系统提示词在 classpath:prompts/repo-assistant-system.md，
+# 改完重启即生效；版本号是正文哈希，会随每一次回复的 meta 事件下发。
 #
 # context-path 保持 /api：前端 baseUrl 默认就是相对路径 /api，无需任何跨域配置。
 # 若本机 18989 被占用，改 server.port 即可（前端用相对路径，不受影响）。

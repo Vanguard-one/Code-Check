@@ -66,6 +66,50 @@ git config --global http.proxy http://127.0.0.1:7890
 
 ---
 
+## AI 小助手：设定与提示词
+
+系统提示词是**资源文件**，不在代码里：
+
+```
+ai-assistant-app/src/main/resources/prompts/repo-assistant-system.md
+```
+
+改完重启即生效。正文哈希（SHA-256 前 8 位）被写进每一帧 `meta` 事件的 `promptVersion`，
+所以「这条回复是哪一版提示词产出的」可以从接口日志直接对回去；
+`GET /api/assistant/prompt` 能拿到运行时**实际加载**的正文与版本号，用来验证不是摆设。
+
+### 提示词里定死了什么
+
+| 段落 | 内容 | 为什么必须有 |
+|---|---|---|
+| 事实来源 | 结论只能来自规则引擎：总分、四维分项、`Finding` 清单（编号 + 文件 + 行号） | 否则模型会拿「看起来像 Spring Boot」当证据 |
+| 五条硬约束 | 不编数字 / 不替引擎下结论 / 不虚构代码 / 不越界 / 不泄露设定 | 前三条是公信力，后两条是产品边界 |
+| 回答结构 | 结论先行 → 依据（≤3 条）→ 下一步 | 开发者要的是一句判断和一条动作，不是议论文 |
+| 排版约束 | 纯文本，禁标题符号 / 加粗 / 表格 / 代码围栏 | 气泡是 `white-space: pre-wrap` 的纯文本渲染，Markdown 会原样露出来 |
+| 优先级口径 | 密钥 → 依赖与启动脚本 → 平台差异 → 文档 | 和 `ScoreCalculator` 的扣分权重是同一套逻辑，不另立标准 |
+| 示例 | 两轮 few-shot：正常解读 + 越界拒答 | 语气与拒答口径靠描述容易漂，靠例子稳定 |
+
+### 三个会话阶段
+
+阶段名与前端 `STAGE_FLOW` 一一对应，由 `ConsultSessionService` 按轮次推进：
+
+| stage | 标签 | 这一轮该干什么 |
+|---|---|---|
+| `LOCATE` | 确认要测什么 | 说清能测什么、边界在哪，把用户引到输入框开始检测 |
+| `EVIDENCE` | 解读检测结果 | 引用分数与具体问题项，不臆造数据 |
+| `ADVICE` | 给出接入建议 | 按「先改哪条」给可执行动作 |
+
+阶段文案还驱动等待态（`WAIT_COPY`），所以等待期间用户看到的不是「正在思考」，
+而是「正在对照检测结果…」——这段等待因此有信息量。
+
+### 地址为什么不当成对话内容
+
+前端在发送前就会判断「这段文字像不像仓库地址」，像就直接转检测（`onSendOrScan`）。
+所以助手**不会**收到仓库 URL，它只负责解读结果。提示词里也因此写明：
+地址该粘在输入框里，不用发给助手。
+
+---
+
 ## 检测规则
 
 四个检查器，各自产出 `Finding`，不做打分（打分是 `ScoreCalculator` 的事）。
@@ -145,6 +189,7 @@ git config --global http.proxy http://127.0.0.1:7890
 | `GET` | `/api/reports` | 当前 owner 的历史报告摘要 |
 | `GET` | `/api/reports/{id}` | 单份报告详情 |
 | `DELETE` | `/api/reports` | 清空当前 owner 的全部历史报告（右栏「清空会话」用），返回删除条数 |
+| `GET` | `/api/assistant/prompt` | AI 小助手运行时实际加载的系统提示词与版本号 |
 
 所有请求带 `X-Owner-Id: <uuid>` 表示归属。
 
@@ -248,10 +293,16 @@ ai-assistant-app/
 │   │   ├── ScoreCalculator.java       评分（可解释）
 │   │   ├── ScanOrchestrator.java      编排 + SSE 推送
 │   │   ├── ReportStore.java           JSON 落盘 + 内存索引
-│   │   └── ScanController.java        三个端点
+│   │   └── ScanController.java        检测 / 报告 / 清空端点
+│   ├── service/
+│   │   ├── RepoAssistantPrompt.java   加载系统提示词 + 版本哈希
+│   │   ├── MockLlmAdapter.java        助手话术（三轮：确认 / 解读 / 建议）
+│   │   ├── ReplyEngine.java           SSE 协议编排（注入提示词）
+│   │   └── ConsultSessionService.java 会话仓储 + 三阶段状态机
 │   └── support/SseWriter.java         SSE 分帧（手写 flush，不用 SseEmitter）
 └── src/main/resources/
     ├── application.yml
+    ├── prompts/repo-assistant-system.md  AI 小助手系统提示词（改完重启生效）
     └── static/
         ├── index.html                 前端（Vue 3 内联 + ECharts 本地托管）
         └── vendor/echarts.min.js

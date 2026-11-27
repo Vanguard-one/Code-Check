@@ -22,7 +22,7 @@ public class AiAssistantProperties {
     private int firstTokenDelayMs = 1200;
 
     /** 写进 meta.model 的模型名 */
-    private String model = "mock-assistant";
+    private String model = "repo-check-mock";
 
     public int getTokenDelayMs() {
         return tokenDelayMs;

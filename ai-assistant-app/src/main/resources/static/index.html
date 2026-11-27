@@ -3,14 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI 问诊小助手 · 独立模块</title>
+  <title>Git 仓库接入体检 · AI 评审助手</title>
 <!--
-  AI 问诊小助手 · 前后端一体工程的前端入口
+  Git 仓库接入体检工具 · 前后端一体工程的前端入口
   ============================================================================
   来源：community-mental-health / psycare-web（Vue 3 + TS + Vite + Pinia + antd-vue）
-  本文件把 views/consult/AiChat.vue 整页拆出来，去掉了其他页面、菜单、路由与
-  测评/推荐医生等业务，只渲染 AI 问诊小助手。原有界面、问答交互、状态处理、
-  样式和 SSE 服务请求逻辑全部保留。Vue 3 full build 已内联，零前端构建。
+  本文件把 views/consult/AiChat.vue 整页拆出来，保留了原页面的版式、导航、
+  输入浮层与 SSE 流式交互，业务侧换成了「Git 仓库接入体检」：
+  三个入口 = AI 小助手（对话）/ 地址检测（规则引擎）/ 检测报告（历史）。
+  Vue 3 full build 已内联，零前端构建。
 
   【怎么跑】
     本文件由 Spring Boot 同源托管，不要双击打开。
@@ -20,8 +21,8 @@
 
   【切回纯前端演示】
     地址栏加 ?mode=mock —— 走文件内置的演示 SSE 流，完全不发网络请求，
-    可离线体验空态 / 等待态 / 流式输出 / 追问建议 / RAG 引用卡 / 危机态 /
-    错误与重试 / 推荐分析动画。
+    可离线体验空态 / 等待态 / 流式输出 / 追问建议 / 规则依据引用卡 /
+    越界拒答 / 错误与重试。
 
   【接别的后端】
     ?baseUrl=http://localhost:18989/api&token=<JWT>
@@ -247,9 +248,6 @@
    * 它比 --text-1 温和、比 --text-2 沉，是「图标自成一套色」的那一档。
    */
   --ink: #22314b;
-
-  /* ================= 辅助色 ================= */
-  --accent-purple: #7c3aed; /* 医生端角色区分色 / 紫色入口图标 */
 
   /* ================= 风险等级四色阶（全局统一） ================= */
   --risk-a: #12b0a0; /* 低风险 */
@@ -1189,24 +1187,13 @@ a:hover {
   transition: all var(--dur) var(--ease);
 }
 
+/* 主按钮：确认清空那一枚用危险色，`.cm-btn` 本身是中性描边 */
 .cm-btn:hover:not(:disabled) {
   border-color: var(--primary);
   color: var(--primary);
 }
 
-/* 中间项：比「暂不清空」重一档，但比「清空并重置记忆」轻 */
-.cm-btn.is-primary {
-  border-color: var(--primary);
-  color: var(--primary);
-}
-
-.cm-btn.is-primary:hover:not(:disabled) {
-  background: var(--primary-soft);
-  /* ⚠️ --primary 落在 --primary-soft 上只有 4.44（AA 要 4.5）→ 深一档 */
-  color: var(--primary-dark);
-}
-
-/* 最重的一项：实心危险色。
+/* 危险项：实心危险色。
    ⚠️ 底色用 --risk-d-ink 而不是 --risk-d 实色：后者配白字只有 4.21，不达 AA。
       这与「soft 底配 ink 文字」是同一条判据，只是这里反过来用在填充上。 */
 .cm-btn.is-danger {
@@ -1230,10 +1217,9 @@ a:hover {
   box-shadow: none;
 }
 
-/* 禁用态统一收口放在最后：三个变体与 `.cm-btn:disabled` 的特异性同为 (0,2,0)，
+/* 禁用态统一收口放在最后：变体与 `.cm-btn:disabled` 的特异性同为 (0,2,0)，
    写在前面会被后面同等特异性的变体规则盖掉（这条正是「顺序即优先级」的坑）。 */
 .cm-btn:disabled,
-.cm-btn.is-primary:disabled,
 .cm-btn.is-danger:disabled {
   border-color: var(--card-border);
   background: var(--panel-bg);
@@ -1296,209 +1282,6 @@ a:hover {
      --text-3 落在页面底只有 3.60（不到 AA 4.5）→ 必须用 --text-2。
      背景换成马赛克 + 34% 白纱之后实测 ≈5.8:1（光丝峰值区 ≈5.3:1），仍然守得住。 */
   color: var(--text-2);
-}
-
-/* ---------- 「AI 正在分析」全屏动画 ---------- */
-.analyze-mask {
-  position: fixed;
-  inset: 0;
-  z-index: 1100;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: color-mix(in srgb, var(--card-bg) 88%, transparent);
-  backdrop-filter: blur(6px);
-}
-
-.analyze-box {
-  width: 100%;
-  max-width: 380px;
-  padding: 36px 30px 30px;
-  background: var(--card-bg);
-  border: 1px solid var(--card-border);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-card);
-  text-align: center;
-}
-
-/* ---------- 「AI 正在分析」等待动画：方块翻滚 ----------
- *
- * 结构：`::after` 是方块，`::before` 是地面上被压扁的椭圆影子。
- * 两者都是 0.5s 线性无限循环 —— 影子在方块落地时「摊开」、起跳时「收窄」，
- * 这是整个动画唯一让人读出「重量」的地方，别把它去掉。
- *
- * 关键技巧：方块的 100% 停在 `rotate(90deg)`，而不是 `rotate(0)`。
- * 正方形转 90° 与不转看起来**完全一样**，所以循环回到 0% 时没有跳帧；
- * 若把它写成 `rotate(0)`，每一轮都会从 90° 硬切回 0°，因为边框圆角在
- * 中途被改过（3px / 40px），那一下会看到明显的「抖一下」。
- *
- * 尺寸沿用样例的 48px：在 380px 宽的卡片里它只占 12%，视觉重量刚好与
- * 下方的三行文案持平；放大到 64px 会喧宾夺主，缩到 36px 又看不清翻滚。
- */
-.analyze-loader {
-  position: relative;
-  width: 48px;
-  height: 48px;
-  margin: 0 auto 24px;
-}
-
-/* 地面影子：48×5 的椭圆，压在方块下方 12px 处。
-   `top: 60px` 会溢出 48px 的容器（60+5=65），这是有意的 —— 影子本来就该
-   落在这个方块「跳起来」的那块空地上，所以下面留了 24px 的间距给它。 */
-.analyze-loader::before {
-  content: '';
-  position: absolute;
-  top: 60px;
-  left: 0;
-  width: 48px;
-  height: 5px;
-  border-radius: 50%;
-  /* 与方块同源的主色，透明度压到 22%：太深会像一块污渍，太浅看不出在呼吸 */
-  background: color-mix(in srgb, var(--primary) 22%, transparent);
-  animation: analyze-shadow 0.5s linear infinite;
-}
-
-/* 方块本体。
- * 颜色取「主色 45% + 白卡 55%」混出来的浅蓝（约 #9db9f6）——
- * 样例的 #f08080 是粉红，直接换色号会变成一个饱和的蓝，与「浅蓝色系」不是一回事；
- * 混白才是「浅」，且底色跟着 --card-bg 走，将来换卡片底色也自动协调。 */
-.analyze-loader::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 100%;
-  height: 100%;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--primary) 45%, var(--card-bg));
-  animation: analyze-jump 0.5s linear infinite;
-}
-
-/*
- * 翻滚轨迹。
- * 每 25% 转 22.5°（四段正好 90°），同时先下坠 9px、到 50% 落到 18px 并轻微压扁
- * （`scale(1, .9)` 就是「砸在地上」的那一下），再弹回。
- * 100% 回到 `translateY(0)`，位置与 0% 重合 —— 位置必须回到原点，
- * 否则每轮循环整体会往上漂。
- */
-@keyframes analyze-jump {
-  15% {
-    border-bottom-right-radius: 3px;
-  }
-  25% {
-    transform: translateY(9px) rotate(22.5deg);
-  }
-  50% {
-    transform: translateY(18px) scale(1, 0.9) rotate(45deg);
-    border-bottom-right-radius: 40px;
-  }
-  75% {
-    transform: translateY(9px) rotate(67.5deg);
-  }
-  100% {
-    transform: translateY(0) rotate(90deg);
-  }
-}
-
-@keyframes analyze-shadow {
-  0%,
-  100% {
-    transform: scale(1, 1);
-  }
-  50% {
-    transform: scale(1.2, 1);
-  }
-}
-
-/*
- * 减动效：把「翻滚」换成「缓慢呼吸」。
- * 不能直接停掉 —— 停掉的方块和一张静态图没有区别，用户会以为界面卡住了。
- * 也不能只保留影子（影子独自缩放反而更奇怪）。
- */
-@keyframes analyze-breathe {
-  50% {
-    opacity: 0.45;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .analyze-loader::after {
-    animation: analyze-breathe 1.6s ease-in-out infinite;
-  }
-
-  .analyze-loader::before {
-    animation: none;
-  }
-}
-
-.analyze-title {
-  margin: 0 0 20px;
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--text-1);
-}
-
-.analyze-steps {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  text-align: left;
-}
-
-.as-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 7px 0;
-  font-size: 13px;
-  color: var(--text-3);
-  transition: color var(--dur) var(--ease);
-}
-
-.as-mark {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border: 1px solid var(--card-border);
-  border-radius: 50%;
-  font-size: 10px;
-  line-height: 1;
-}
-
-.as-item.is-done {
-  color: var(--text-2);
-}
-
-.as-item.is-done .as-mark {
-  border-color: var(--primary);
-  background: var(--primary);
-  /* 主色实底上的文字一律走 --on-primary（全站唯一来源），不写 #fff */
-  color: var(--on-primary);
-}
-
-.as-item.is-active {
-  color: var(--text-1);
-  font-weight: 600;
-}
-
-.as-item.is-active .as-mark {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--primary-soft);
-}
-
-/* 遮罩进出：只做淡入，避免「唰」地一下糊在屏幕上 */
-.analyze-enter-active,
-.analyze-leave-active {
-  transition: opacity 220ms var(--ease);
-}
-
-.analyze-enter-from,
-.analyze-leave-to {
-  opacity: 0;
 }
 
 /* ⚠️ 窄屏（≤560px）断点**不在这里**，而在文件最末尾。
@@ -1580,38 +1363,34 @@ a:hover {
  * （都压在马赛克背景上），滚动条长得不一样会立刻被看出来。
  * 以后再加同类滚动区，往这个列表里加即可。
  */
-:is(.chat-body, .chat-report, .chat-doctors)::-webkit-scrollbar {
+:is(.chat-body, .chat-report)::-webkit-scrollbar {
   width: 6px;
 }
 
-:is(.chat-body, .chat-report, .chat-doctors)::-webkit-scrollbar-track {
+:is(.chat-body, .chat-report)::-webkit-scrollbar-track {
   background: transparent;
 }
 
-:is(.chat-body, .chat-report, .chat-doctors)::-webkit-scrollbar-thumb {
+:is(.chat-body, .chat-report)::-webkit-scrollbar-thumb {
   border-radius: 3px;
   background: var(--text-3);
   transition: background var(--dur) var(--ease);
 }
 
-:is(.chat-body, .chat-report, .chat-doctors)::-webkit-scrollbar-thumb:hover {
+:is(.chat-body, .chat-report)::-webkit-scrollbar-thumb:hover {
   background: var(--text-2);
 }
 
-/* ---------- 报告视图 / 医生视图（同一套容器语言） ---------- */
+/* ---------- 报告视图（检测报告列表 / 详情） ---------- */
 
 /*
- * 与 `.chat-body` 并列的另外两个滚动容器（`v-if` 三选一，不会同时出现）。
+ * 与 `.chat-body` 并列的另一个滚动容器（`v-if` 三选一，不会同时出现）。
  *
  * 顶部 110px 与消息区同值：导航胶囊浮在那条带子里，内容不能钻到它下面。
- * 底部不带 `--chat-foot` —— 这两个视图里都没有输入浮层（它是 `v-if` 卸载的），
+ * 底部不带 `--chat-foot` —— 这个视图里没有输入浮层（它是 `v-if` 卸载的），
  * 抄过来只会凭空多出一块空白。
- *
- * ⚠️ 两处共用一条规则，是因为它们**必须**完全一致：切换时唯一应该变的是内容，
- * 边距差 4px 都会让整块内容在切换瞬间「跳一下」。
  */
-.chat-report,
-.chat-doctors {
+.chat-report {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -1619,8 +1398,7 @@ a:hover {
 }
 
 /* 与消息列同宽：`--chat-col` 是「一屏能舒适读完的行宽」，报告也按这个来 */
-.report-inner,
-.doctors-inner {
+.report-inner {
   max-width: var(--chat-col);
   margin: 0 auto;
 }
@@ -1634,9 +1412,7 @@ a:hover {
 }
 
 /*
- * 报告标题走 --font-serif（h2 级别的页面标题），
- * 而卡片内的小标题（AssessmentReport 里的 .panel-title）走 --font-sans + 600 ——
- * 这是全站「标题衬线、卡内标题无衬线」的既定分工，两处不要对调。
+ * 报告标题走 --font-serif（h2 级别的页面标题）。
  */
 .report-heading {
   margin: 0;
@@ -1645,73 +1421,12 @@ a:hover {
   color: var(--text-1);
 }
 
-.report-time {
-  flex: none;
-  font-size: 13px;
-  color: var(--text-2);
-}
-
 /*
- * 出口按钮组（报告视图两枚：重新测评 / 回到对话；医生视图一枚：回到对话）。
+ * 空 / 错误态的一句说明。
  *
- * `justify-content: center` 是这一组唯一的位置约束：容器是块级、宽度由
- * `.report-inner` / `.doctors-inner` 的 `max-width: var(--chat-col)` 决定，
- * 所以在任何屏宽下这行按钮都落在**内容列的中线**上 —— 不需要为窄屏另写一份，
- * 也不靠 margin 去凑（左右自动外边距会在换行时失效）。
- *
- * `flex-wrap: wrap` 必须留着：极窄屏（≤320）两枚按钮会折成两行，
- * 折行后每行仍然居中；若改成 nowrap，两枚按钮会被 `flex-shrink` 挤扁。
+ * 只有 `.rs-desc` 留下了：视图里的居中容器在检测视图自己那套类名里，
+ * 已随「测评报告 / 医生推荐」两个视图一起删掉。
  */
-.report-ops {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
-  margin-bottom: var(--space-card);
-}
-
-/* 按钮自然宽度，不参与收缩：居中一旦和收缩同时发生，先被压扁的是文字间距 */
-.report-ops .btn {
-  flex: none;
-}
-
-/*
- * 医生视图的「回到对话」再往下让一档。
- *
- * 报告视图不需要这条：`AssessmentReport` 最后一块（「给您的建议」面板）
- * 自带 `margin-bottom: var(--space-card)`，按钮已经离开卡片了。
- * 而医生视图的间距只存在于卡片**之间**（`.doctor-grid` 的 `gap`），
- * 最后一行卡片下沿没有任何 margin —— 不补这一条，按钮会贴着卡片底边，
- * 看起来像卡片的一部分。
- *
- * ⚠️ 必须带 `.chat-doctors` 前缀（特异性 0,2,0 > 0,1,0）：只作用于医生视图。
- *    如果直接写在 `.report-ops` 上，报告视图会多出一截 20px 的空白。
- */
-.chat-doctors .report-ops {
-  margin-top: var(--space-card);
-}
-
-/*
- * 加载 / 空 / 错误三态共用的居中块。
- *
- * 三态的骨架相同（一句标题 + 一句说明 + 一组按钮），只有中间那枚装饰不同 ——
- * 所以共用一套类名，`.rs-title` / `.rs-desc` / `.rs-ops` 由三态各自决定出不出。
- */
-.report-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  padding: 12vh 24px 32px;
-}
-
-.rs-title {
-  margin: 0 0 10px;
-  font-size: 19px;
-  font-weight: 600;
-  color: var(--text-1);
-}
-
 .rs-desc {
   max-width: 40ch;
   margin: 0;
@@ -1719,28 +1434,6 @@ a:hover {
   line-height: 1.7;
   color: var(--text-2);
 }
-
-.rs-ops {
-  margin-top: var(--space-card);
-}
-
-/* 转圈：与发送按钮那个 `.send-spin` 同一套写法（主色环 + 顶部实色） */
-.rs-spin {
-  width: 26px;
-  height: 26px;
-  margin-bottom: 14px;
-  border: 2px solid color-mix(in srgb, var(--primary) 28%, transparent);
-  border-top-color: var(--primary);
-  border-radius: 50%;
-  animation: rs-rotate 0.8s linear infinite;
-}
-
-@keyframes rs-rotate {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
 
 /*
  * 空态：目标版式里它是**垂直居中**的一列（光核 → 一句引导 → 三条胶囊），
@@ -2142,17 +1835,8 @@ a:hover {
   }
 }
 
-.bubble-basis {
-  margin: 8px 0 0;
-  padding-top: 8px;
-  border-top: 1px dashed var(--card-border);
-  font-size: 11.5px;
-  color: var(--text-3);
-}
-
 /* ---------- 气泡内的知识库引用卡片（Phase 4） ----------
-   与 .bubble-basis 用同一种「正文下方的小字区」语言，但用实线边框区分：
-   引用是「有出处的证据」，依据是「本轮上下文摘要」，两者性质不同。
+   正文下方的小字区：引用是「有出处的证据」，用实线边框与正文隔开。
    颜色全部取自 tokens.css 的语义变量，不硬编码色值（硬约定 #4）。 */
 .bubble-cites {
   margin: 8px 0 0;
@@ -2954,17 +2638,6 @@ a:hover {
   animation: card-in 0.3s var(--ease) both;
 }
 
-/* 「本次未关联测评」是空态提示，不是内容卡：底色不再退回 --panel-bg
-   （退回去就跟栏面同色、整张卡消失了），改用虚线描边表达「这里还没东西」 */
-.side-card.is-muted {
-  border-style: dashed;
-}
-
-.side-card.is-crisis {
-  background: var(--risk-d-soft);
-  border-color: var(--risk-d-border);
-}
-
 @keyframes card-in {
   from {
     opacity: 0;
@@ -3027,16 +2700,6 @@ a:hover {
   background: var(--grad-primary);
 }
 
-/* 危机卡的圆点跟着卡片语义转红：标题文字已经是 --risk-d，
-   圆点若还是主色蓝，同一行里会出现两个互相打架的强调色 */
-.side-card.is-crisis .side-title::before {
-  background: var(--risk-d);
-}
-
-.side-card.is-crisis .side-title {
-  color: var(--risk-d);
-}
-
 .side-row {
   display: flex;
   align-items: center;
@@ -3081,51 +2744,6 @@ a:hover {
   padding: 0;
   height: auto;
   font-size: 13px;
-}
-
-.hotline {
-  display: block;
-  margin-top: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--risk-d);
-}
-
-/* 推荐医生 */
-.doc + .doc {
-  margin-top: 14px;
-  padding-top: 14px;
-  border-top: 1px solid var(--card-border);
-}
-
-.doc-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-/* 推荐医生头像：尺寸与配色走 `RoleAvatar`（40px，医生图标） */
-.doc-avatar {
-  flex-shrink: 0;
-}
-
-.doc-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-1);
-}
-
-.doc-dept {
-  font-size: 12px;
-  color: var(--text-3);
-  margin-top: 2px;
-}
-
-.doc-reason {
-  margin: 8px 0 0;
-  font-size: 12.5px;
-  line-height: 1.7;
-  color: var(--text-2);
 }
 
 /* 免责声明：钉到栏底（`margin-top: auto`）。
@@ -3245,9 +2863,8 @@ a:hover {
     padding: 72px 14px calc(var(--chat-foot) + 40px);
   }
 
-  /* 报告区 / 医生区跟消息区同一套边距，只是底部不需要浮层高度（那两个视图没有输入框） */
-  .chat-report,
-  .chat-doctors {
+  /* 报告区跟消息区同一套边距，只是底部不需要浮层高度（那个视图没有输入框） */
+  .chat-report {
     padding: 72px 14px 32px;
   }
 
@@ -4231,11 +3848,10 @@ a:hover {
       -->
 
       <!--
-        顶部导航（三枚：对话 / 医生 / 报告）。
+        顶部导航（三枚：AI 检测 / 地址检测 / 检测报告）。
 
-        ⚠️ 「医生」目前**没有任何功能** —— 只保留按钮与悬停动效，
-           点击既不切换视图也不跳路由（见下方 `@click` 那处的说明）。
-           「对话」「报告」是本页切视图，行为见 `openReport` / `goChatView`。
+        三枚都是**本页切视图**（`v-if` 三选一），不涉及路由。
+        行为：`goChatView` / `goDetect` / `openReportList`。
 
         位置：`position: absolute` 浮在 `.chat-main` 顶部，不占 flex 流。
         原因和第二十轮把输入区改成浮层是同一个 —— 这一条如果参与排版，
@@ -4243,11 +3859,10 @@ a:hover {
         是给它留的：110 / 2 - 66 / 2 = 22，菜单正好落在这条带子的正中。
         滚动时消息从它**下面**穿过去（胶囊自带白底 + 阴影，压得住）。
 
-        语义：`role="group"` + `aria-pressed` 而不是 `role="radiogroup"`。
-        真正的 radiogroup 要求 roving tabindex 与方向键操作，一个还没接线的
-        占位控件不该先背上那套键盘约定；等它真的能切换视图时再换。
+        语义：`role="group"` + `aria-pressed` 而不是 `role="radiogroup"` ——
+        三枚按钮是「切换主区内容」，不是表单里的单选，不需要 roving tabindex。
       -->
-      <nav class="chat-nav" aria-label="AI 问诊导航">
+      <nav class="chat-nav" aria-label="检测导航">
         <div class="nav-menu">
           <button
             type="button"
@@ -4273,15 +3888,13 @@ a:hover {
           </button>
 
           <!--
-            医生（AI 推荐）。
+            地址检测（中间）。
 
-            与「报告」同样是**本页切换**，不跳 `/ai-recommend`：
-            推荐结果要压在同一个马赛克背景上，跳走就丢了这层视觉语言，
-            而且用户切回对话时得重新走一遍路由、滚动、浮层高度那一套。
+            与「检测报告」同样是**本页切换**，不跳路由：结果要压在同一块
+            马赛克背景上，跳走就丢了这层视觉语言，切回来还得重走滚动与浮层高度。
 
-            卡片列表本身不在这里画 —— 复用 `RecommendedDoctors`
-            （`/ai-recommend` 独立页用的是同一个组件），保证两处的卡片、
-            指标口径、匹配依据一字不差。
+            图标用放大镜（检测语义）。它和「AI 检测」的分工：
+            这里只认地址、直接跑规则引擎，不走对话。
           -->
           <button
             type="button"
@@ -4308,16 +3921,12 @@ a:hover {
           </button>
 
           <!--
-            报告（末位）。
-            与「医生」一样是**本页切换**：内容压在同一块马赛克背景上，
+            检测报告（末位）。
+            与「地址检测」一样是**本页切换**：内容压在同一块马赛克背景上，
             切走只换主列，不涉及路由。
 
-            标签用「报告」而不是「问诊」：这一排已经有「对话」了，
-            再来一个「问诊」，用户在 AI 问诊页看到它会以为是「开始问诊」，
-            而它实际做的是「看最近一次的测评报告」。名字要能让后果可预期。
-
             图标取 file-text（带折角的文档）而不是列表/柱状图：
-            列表会被读成「清单/测评」，柱状图会被读成「数据统计」，
+            列表会被读成「清单」，柱状图会被读成「数据统计」，
             而这份东西的名字就是「报告」。
           -->
           <button
@@ -4472,7 +4081,6 @@ a:hover {
                 </li>
               </ul>
             </div>
-            <p v-if="showBasis(m, i)" class="bubble-basis">依据：{{ basisText }}</p>
             <!--
               失败提示内联在气泡里，而不是弹一个全局 message：
               用户需要知道「是哪一条没成功」。可重试的错误才给按钮（如鉴权失败重试必然还失败）。
@@ -5075,44 +4683,6 @@ a:hover {
       </div>
     </div>
 
-    <!--
-      「AI 正在分析」全屏动画（收到 recommend 事件后播放）。
-
-      为什么要有这段动画：推荐本身是后端毫秒级算完的，直接跳转会让用户
-      什么也没看见就换了一页，感觉像被弹走。动画的作用是**把因果讲清楚** ——
-      先「读取测评 → 梳理对话 → 匹配医生」三步走完，再进入结果页，
-      用户才会认为这几位医生是「根据我说的挑出来的」，而不是随机弹出来的。
-
-      刻意不用遮罩盖住整页再加一个转圈：步骤文案是这段动画唯一有信息量的部分。
-    -->
-    <Transition name="analyze">
-      <div v-if="analyzing" class="analyze-mask">
-        <div class="analyze-box">
-          <!--
-            「AI 推荐」等待动画（Uiverse / alexruix 的方块弹跳，改成浅蓝色系）。
-            纯 CSS：`::after` 是那个翻滚的方块，`::before` 是它在「地面」上的椭圆影子。
-            ⚠️ 只换了视觉，**标题与三步文案刻意保留** —— 见上方注释：推荐本身是毫秒级
-            算完的，这三行才是把「为什么推荐这几位」讲清楚的东西；换成纯 loading
-            会让整段等待退化成「卡了一下」，反而降低了推荐的公信力。
-          -->
-          <div class="analyze-loader" aria-hidden="true"></div>
-
-          <h2 class="analyze-title font-serif">正在为你匹配医生</h2>
-
-          <ul class="analyze-steps">
-            <li
-              v-for="(s, i) in ANALYZE_STEPS"
-              :key="s"
-              class="as-item"
-              :class="{ 'is-done': i < analyzeStep, 'is-active': i === analyzeStep }"
-            >
-              <span class="as-mark">{{ i < analyzeStep ? '✓' : '' }}</span>
-              <span class="as-text">{{ s }}</span>
-            </li>
-          </ul>
-        </div>
-      </div>
-    </Transition>
   </div>
 
   </script>
@@ -5339,15 +4909,15 @@ a:hover {
     let turn = 0;
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     const STAGES = [
-      { stage: 'OPENING', stageLabel: '建立联结', stageStep: 1, stageGoal: '共情、确认来意，问一个最关键的问题' },
-      { stage: 'CHIEF_COMPLAINT', stageLabel: '主诉澄清', stageStep: 2, stageGoal: '追问程度与生活影响' },
-      { stage: 'SUMMARY_REFERRAL', stageLabel: '建议转介', stageStep: 3, stageGoal: '复述、给建议' },
+      { stage: 'LOCATE', stageLabel: '确认要测什么', stageStep: 1, stageGoal: '说清能测什么、边界在哪' },
+      { stage: 'EVIDENCE', stageLabel: '解读检测结果', stageStep: 2, stageGoal: '引用分数与具体问题项' },
+      { stage: 'ADVICE', stageLabel: '给出接入建议', stageStep: 3, stageGoal: '按优先级给可执行动作' },
     ];
     const USAGE = { promptTokens: 128, completionTokens: 96, cachedTokens: 0, reasoningTokens: 12, totalTokens: 236 };
-    function replyFor(text, n) {
-      if (n === 1) return '谢谢你愿意说出来。' + (text.length > 12 ? '你提到的这些，' : '') + '我想先确认一下：这种感觉大概持续多久了？最近有没有哪件事让它变得更明显一些？不用急着说清楚，按你的节奏来就好。';
-      if (n === 2) return '我大概明白了。听起来它已经不只是「那天心情不好」，而是会连着影响睡眠和白天做事的状态。这阵子你身边有没有能说上几句话的人？另外想问一句：如果今晚只能试一件小事，你更希望先让身体松一点，还是先把脑子里的念头理一理？';
-      return '我把我们聊到的放在一起看：困扰主要集中在入睡和白天紧绷，你已经撑了一段时间，也一直在自己想办法。可以先从一件很小的事开始——固定一个上床时间、睡前把手机放远一点，做不到也没关系。如果这个状态再持续两周，或者明显影响到吃饭、上班，找专业人士聊一次会更稳妥。需要我为你推荐合适的医生吗？';
+    function replyFor(n) {
+      if (n === 1) return '地址不用发给我——直接粘在下面的输入框回车就行，检测会自动开始，右栏能看到进度。我负责解读结果：0-100 的接入就绪度分数、四维分项，以及一份带文件和行号的问题清单。先说边界：只扫公开 GitHub 仓库的工作区，不读提交历史，也不替你改代码。';
+      if (n === 2) return '分数最容易卡在两处：① 安全维度是一票否决——扫到真的 sk- 密钥或私钥，总分直接归零，其它三项再高也没用；② 依赖清单和启动脚本缺失，这是「能不能跑起来」的前提，比 README 写得漂不漂亮重要得多。';
+      return '按改造量排：先撤销并轮换泄露的密钥，再补依赖清单和启动脚本，最后处理 Windows 专用脚本和硬编码路径——前两项决定能不能接，后两项决定换台机器会不会崩。要我按你这份报告的高危项逐条给改法吗？';
     }
     async function emit(h, text) {
       for (let i = 0; i < text.length; i += 3) {
@@ -5364,47 +4934,46 @@ a:hover {
           lastMessage: null, lastAt: null, createdAt: null }];
       },
       async sessionDetail(id) {
-        return { sessionId: id, status: 'OPEN', stage: 'OPENING', stageLabel: '建立联结',
+        return { sessionId: id, status: 'OPEN', stage: 'LOCATE', stageLabel: '确认要测什么',
           stageStep: 1, summary: null, messages: [] };
       },
       async chatStream(sid, content, h) {
         turn += 1;
         const stage = STAGES[Math.min(turn - 1, 2)];
         h.onMeta && h.onMeta(Object.assign({ sessionId: sid, userMessageId: turn,
-          traceId: 'mock-' + turn, model: 'mock-assistant', stageTotal: 3 }, stage));
+          traceId: 'mock-' + turn, model: 'repo-check-mock', stageTotal: 3 }, stage));
         // 首帧延迟：让「等待态 + 慢提示」有机会出现
         await sleep(1200);
         const text = String(content || '').trim();
-        const crisis = ['不想活', '自杀', '活不下去', '结束生命', '伤害自己'].some((w) => text.includes(w));
+        const outOfScope = /写(一个|个|段)?(登录|接口|代码|脚本|爬虫|函数)|帮我(改|写|实现)|面试|简历|情感|股票/.test(text);
         const failing = /报错|error|失败测试/i.test(text);
-        const agreeing = /^(好的|好|可以|需要|嗯|是的|行)/.test(text) && turn >= 3;
-        if (crisis) {
-          h.onCrisis && h.onCrisis({ reason: 'INPUT' });
-          await emit(h, '我听到你说的了，这几句话听起来很重。你不需要一个人扛着。现在就请联系专业人员：全国心理援助热线 12356，或北京心理危机干预中心 010-82951332。如果身边有人能陪你，先让他们待在你旁边。');
+        if (outOfScope) {
+          await emit(h, '这件事不在我的范围里，我只负责仓库接入体检。如果你是想知道某个仓库值不值得接手，把地址粘到下面的输入框回车，我先扫依赖、启动方式和密钥风险。');
           h.onUsage && h.onUsage(USAGE);
           h.onDone && h.onDone();
-          return; // 危机轮次不生成 followups
+          await sleep(900);
+          h.onFollowups && h.onFollowups({ items: ['接入前必须先改哪几条？', '这些高危项会不会是误报？', '按改造量帮我排个顺序'] });
+          return;
         }
         if (failing) {
           h.onError && h.onError({ code: 'LLM_UPSTREAM_ERROR', msg: '模型服务繁忙，请稍后重试', retryable: true });
-          await emit(h, '这会儿没能连上模型，先别急。你可以稍后点「重试」，也可以随时找医生聊一聊，或拨打全国心理援助热线 12356。');
+          await emit(h, '这会儿没能连上模型，但检测结果不受影响，报告已经在「检测报告」里了。你可以稍后点「重试」，或者直接看报告里的风险清单。');
           h.onUsage && h.onUsage(USAGE);
           h.onDone && h.onDone();
           return; // 降级轮次不生成 followups
         }
         if (turn >= 2) {
           h.onCitations && h.onCitations({ items: [{
-            chunkId: 14, docId: 1, docTitle: '睡眠与情绪自助手册',
-            section: '第二章 · 睡前放松', snippet: '规律作息与放松训练对入睡困难有稳定帮助…',
-            score: 0.72, denseScore: 0.81, synthetic: false,
+            chunkId: 101, docId: 1, docTitle: '密钥与敏感信息 · SEC-01',
+            section: '高危 · 一票否决', snippet: '命中 sk- 长串、AKID 云凭据、私钥头、Bearer token 等模式；真密钥直接判 0 分。',
+            score: 0.92, denseScore: 0.95, synthetic: false,
           }] });
         }
-        await emit(h, replyFor(text, turn));
+        await emit(h, replyFor(turn));
         h.onUsage && h.onUsage(USAGE);
-        if (agreeing) h.onRecommend && h.onRecommend({ sessionId: sid });
         h.onDone && h.onDone();   // 正文结束即解锁输入
         await sleep(900);
-        h.onFollowups && h.onFollowups({ items: ['能给我一个今晚就能试的具体做法吗？', '这种情况需要去看医生吗？', '我该怎么跟家人开口说这件事？'] });
+        h.onFollowups && h.onFollowups({ items: ['接入前必须先改哪几条？', '这些高危项会不会是误报？', '按改造量帮我排个顺序'] });
       },
     };
   })();
@@ -5603,9 +5172,9 @@ function safeParse(data) {
  * （出现相关表述立即处置，不出现不专门追问）。详见后端 `InterviewStage` 类注释。
  */
 const STAGE_FLOW = [
-    { stage: 'OPENING', label: '建立联结', goal: '共情、确认来意，问一个最关键的问题' },
-    { stage: 'CHIEF_COMPLAINT', label: '主诉澄清', goal: '追问程度与生活影响，累计不超过 3 个问题' },
-    { stage: 'SUMMARY_REFERRAL', label: '建议转介', goal: '复述、给建议，并询问是否需要推荐医生' },
+    { stage: 'LOCATE', label: '确认要测什么', goal: '说清能测什么、边界在哪，把用户引到输入框开始检测' },
+    { stage: 'EVIDENCE', label: '解读检测结果', goal: '引用分数与具体问题项（编号 + 文件 + 行号），不臆造数据' },
+    { stage: 'ADVICE', label: '给出接入建议', goal: '按「先改哪条」的优先级给可执行动作' },
 ];
 /** 阶段总数（与后端 InterviewStage.TOTAL_STEPS 一致；STAGE_FLOW.length 即它的来源） */
 const STAGE_TOTAL = STAGE_FLOW.length;
@@ -6249,28 +5818,6 @@ function createChatStore() {
 };
 
   function useChatStore() { return reactive(createChatStore()); }
-
-  /* ==================== 跨业务适配层（可插拔 stub，不含任何测评/推荐/路由实现） ==================== */
-  // 这一段是「原有业务」被剥离后留下的接缝。做新助手时，把下面几个函数换成自己的数据源即可；
-  // 对话主链路（store / SSE / 状态机）完全不依赖它们。
-  const Placeholder = { template: '<div class="report-state"><p class="rs-desc">该模块未接入独立版。</p></div>' };
-  function useRoute() { return { query: {} }; }
-  function useRouter() { return { push: (p) => toast.info('独立版未接入该页面：' + p) }; }
-  function useAssessmentStore() {
-    return {
-      // 原 Pinia store 的属性在组件里是解包后的普通数组，这里必须给数组而不是 ref
-      history: [], scales: [],
-      findHistory: () => undefined,
-      loadScales: () => {}, loadHistory: () => Promise.resolve(),
-    };
-  }
-  async function getLatestReport() { return null; }
-  async function getRecommendDoctors() { return []; }
-  function formatMatchBasis() { return ''; }
-  const RISK_LEVEL_DESC = { A: '低风险', B: '中风险', C: '高风险', D: '危机' };
-  const AssessmentReport = Placeholder;
-  const RecommendedDoctors = Placeholder;
-  const RiskLevelTag = Placeholder;
 
   /* ==================== 内联子组件 ==================== */
 const IconAi = {
@@ -7413,8 +6960,7 @@ const OrbNoise = {
   /* ==================== 主组件：AI 问诊小助手（前端唯一入口） ==================== */
   const AiChat = {
     name: 'AiChat',
-    components: { IconAi, RoleAvatar, MosaicLens, OrbNoise,
-      AssessmentReport, RecommendedDoctors, RiskLevelTag },
+    components: { IconAi, RoleAvatar, MosaicLens, OrbNoise },
     template: tpl('tpl-main'),
     setup() {
       "use strict";
@@ -7430,7 +6976,7 @@ const OrbNoise = {
        * 与刚才那段回答相关的建议（见 `FollowupSuggester`）。但以下几类轮次**不产生**该事件，
        * 此时必须还有话说，否则输入框上方会突然空出一块：
        *
-       * - 危机轮次（服务端把回复替换成固定文案，不再引导用户继续追问）；
+       * - 越界 / 降级轮次（服务端不再引导用户继续追问，前端需要自己给点下一步）；
        * - 追问生成失败 / 超时（后端 4s 就放弃），或生成的条目全被安全词表拦掉；
        * - 历史会话回看（建议不落库，`loadSession` 会把它清空）。
        *
@@ -7439,9 +6985,9 @@ const OrbNoise = {
        * 也可以在此基础上改几个字，两种用法都成立。
        */
       const FALLBACK_FOLLOWUPS = [
-          '能给我一个今晚就能试的具体做法吗？',
-          '这种情况需要去看医生吗？',
-          '我该怎么跟家人开口说这件事？',
+          '接入前必须先改哪几条？',
+          '这些高危项会不会是误报？',
+          '按改造量帮我排个顺序',
       ];
       /**
        * 当前该显示的三条建议：**动态优先，静态兜底**。
@@ -7503,19 +7049,6 @@ const OrbNoise = {
           nextTick(() => composerRef.value?.focus());
       }
       /**
-       * 「AI 正在分析」的步骤。顺序即用户能理解的推理链：
-       * 先看我有什么底子（测评）→ 再看我刚才说了什么（对话）→ 最后才谈匹配。
-       */
-      const ANALYZE_STEPS = [
-          '读取你的测评结果',
-          '梳理本次对话中提到的困扰',
-          '匹配医生擅长方向与接诊情况',
-      ];
-      /** 每一步点亮的间隔。三步 ≈ 2.4s：短到不烦人，长到能读清每一步 */
-      const ANALYZE_STEP_MS = 800;
-      /** 最后一步点亮后多停留一会儿再跳，否则「匹配完成」这四个字来不及被看见 */
-      const ANALYZE_TAIL_MS = 420;
-      /**
        * 等待期文案，按引导阶段给一句更具体的话。
        *
        * <p>为什么按阶段而不是轮换播放一堆花样：阶段是**真实状态**，用户看到
@@ -7527,17 +7060,14 @@ const OrbNoise = {
        * 否则新加阶段时会得到一个空白的等待态。
        */
       const WAIT_COPY = {
-          OPENING: '正在理解你的情况…',
-          CHIEF_COMPLAINT: '正在梳理你说的这些…',
-          SUMMARY_REFERRAL: '正在整理建议，并为你留意合适的医生…',
+          LOCATE: '正在确认要测什么…',
+          EVIDENCE: '正在对照检测结果…',
+          ADVICE: '正在整理接入建议…',
       };
       const WAIT_COPY_FALLBACK = '正在思考…';
       /** 等待多久之后追加「内容较多」那一行 */
       const SLOW_TIP_SECONDS = 4;
-      const route = useRoute();
-      const router = useRouter();
       const chat = useChatStore();
-      const store = useAssessmentStore();
       /*
        * ⚠️ 等待态的三个派生量必须放在 `const chat = useChatStore()` **之后**。
        *
@@ -7622,20 +7152,6 @@ const OrbNoise = {
       const footRef = ref();
       /** 测量器。存在引用里是为了卸载时能断开 —— 不断开等于把 DOM 节点钉在内存里 */
       let footObserver;
-      const doctors = ref([]);
-      const doctorLoading = ref(false);
-      /**
-       * 上一次取推荐是否**失败**（不是「没匹配到」）。
-       *
-       * <p>两者都会让 `doctors` 为空，但对用户是两件完全不同的事：一个是「网络没通」，
-       * 一个是「确实没有合适的医生」。合并成同一个空态，在心理场景里会被读成后者 ——
-       * 「我不适合看医生」。所以失败时由页面单独渲染错误态 + 重试，
-       * 组件内部的空态只留给「真的没匹配到」。
-       */
-      const doctorFailed = ref(false);
-      /* ---- 推荐流程（收到 recommend 事件后播放的分析动画） ---- */
-      const analyzing = ref(false);
-      const analyzeStep = ref(0);
       /**
        * 右栏抽屉开关（仅 ≤1100px 生效）。
        *
@@ -7646,123 +7162,6 @@ const OrbNoise = {
        */
       const sideOpen = ref(false);
       const activeNav = ref('chat');
-      const topDoctors = computed(() => doctors.value.slice(0, 2));
-      /**
-       * ⚠️ `headNote` 已随顶栏一并删除（2026-10-22 第三轮）。
-       *
-       * 它原先给顶栏副标题提供「正在建立会话… / 会话未建立 / 已结束 / 内容仅用于本次咨询」
-       * 四种文案。顶栏移除后这些信息仍有出口，而且更贴身：
-       *   · 「正在建立会话」→ 空态由 `!chat.hasMessages && !chat.opening` 控制，
-       *     建会话期间本来就不显示空态；
-       *   · 「已结束」→ 输入区的 `.closed-bar` 明确写着「该会话已结束」并给出口；
-       *   · 「会话未建立」→ 发送按钮 disabled；
-       *   · 「内容仅用于本次咨询」→ 右栏页脚那句边界声明。
-       * 保留一个没人读的 computed 只会让 `noUnusedLocals` 报错，故直接删掉。
-       */
-      /** 本次会话关联的测评记录（用于右栏上下文卡与「依据」小字） */
-      const linkedAssessmentId = computed(() => route.query.assessmentId ? Number(route.query.assessmentId) : chat.linkedAssessmentId);
-      const linkedAssessment = computed(() => store.findHistory(linkedAssessmentId.value));
-      const linkedScale = computed(() => {
-          const scaleId = linkedAssessment.value?.scaleId;
-          return scaleId ? store.scales.find((s) => s.id === scaleId) : undefined;
-      });
-      /**
-       * 居民**最近一次**测评（右栏「最近一次测评」卡的数据源）。
-       *
-       * <h3>为什么不直接用 `history[0]`</h3>
-       * 接口返回的顺序不是契约的一部分 —— 换个后端实现、加个分页、甚至只改个排序，
-       * 「最近一次」就会静默变成某一次。这里按 `createdAt` 取最大，时间戳相同（同一秒
-       * 提交两次）再按 id 兜底。数据量是「一个居民做过的所有测评」，几十条以内，
-       * 一次线性扫描比排序更省事，也不会每次访问都新建数组。
-       *
-       * <h3>为什么与 `linkedAssessment` 并存而不是替换</h3>
-       * 那个服务于「AI 的依据」与危机判定，必须是**本次会话真正关联**的那条；
-       * 一旦被「最近一次」顶掉，首条回复下方的依据就会指向一次跟这段对话无关的测评。
-       */
-      const latestAssessment = computed(() => {
-          let best;
-          for (const a of store.history) {
-              if (!best) {
-                  best = a;
-                  continue;
-              }
-              const ta = Date.parse(a.createdAt) || 0;
-              const tb = Date.parse(best.createdAt) || 0;
-              if (ta > tb || (ta === tb && a.id > best.id))
-                  best = a;
-          }
-          return best;
-      });
-      /**
-       * 卡片实际展示的那条：优先「最近一次」，历史还没回来（或请求失败）时回落到
-       * 本次会话关联的那条 —— 一次网络失败不该让卡片突然变回「未关联测评」。
-       */
-      const sideAssessment = computed(() => latestAssessment.value ?? linkedAssessment.value);
-      const sideScale = computed(() => {
-          const scaleId = sideAssessment.value?.scaleId;
-          return scaleId ? store.scales.find((s) => s.id === scaleId) : undefined;
-      });
-      /** 卡上这条是不是本次会话关联的那条 —— 决定脚注写「已作为对话背景」还是完成日期 */
-      const sideIsLinked = computed(() => !!sideAssessment.value && sideAssessment.value.id === linkedAssessment.value?.id);
-      /**
-       * 医生视图顶部那条「匹配依据」。
-       *
-       * <p>与右栏「最近一次测评」卡共用 `sideAssessment` / `sideScale` —— 同一屏里
-       * 「卡片说 C 级、匹配依据说 B 级」是最容易被用户抓住的自相矛盾。
-       * 文案本身由 {@link formatMatchBasis} 生成，与 `/ai-recommend` 独立页同源。
-       */
-      const doctorBasis = computed(() => formatMatchBasis(sideAssessment.value, sideScale.value));
-      /**
-       * `2026-10-22T10:30:00` → `10.22`。
-       *
-       * 与 `views/history/AssessmentHistory.vue` 的口径保持一致（那边叫 `monthDay`）：
-       * 300px 的栏宽里塞不下完整时间，而「最近一次」只需要看出新鲜度。
-       * 脏数据（空串 / `0000-00-00`）返回空串，由调用方决定是否省略这段 —— 不要让
-       * `NaN.NaN` 上屏。
-       */
-      function monthDay(s) {
-          if (!s || s.length < 10)
-              return '';
-          const mo = Number(s.slice(5, 7));
-          const day = Number(s.slice(8, 10));
-          if (!mo || !day)
-              return '';
-          return `${mo}.${day}`;
-      }
-      const report = ref(null);
-      const reportState = ref('idle');
-      /**
-       * 把 `LatestReport` 拍平成组件要的形状。
-       *
-       * <p>这一层映射存在的意义：后端 VO 是「接口约定」，组件 props 是「展示约定」，
-       * 两者一旦耦合，后端加个字段就得动组件。现在加字段只需要改这里。
-       */
-      const reportView = computed(() => {
-          const r = report.value;
-          if (!r)
-              return null;
-          return {
-              totalScore: r.totalScore,
-              rawLevel: r.rawLevel,
-              riskLevel: r.riskLevel,
-              riskLevelDesc: r.riskLevelDesc,
-              crisis: r.crisis,
-              advice: r.advice,
-              scaleName: r.scaleName,
-              scaleDimension: r.dimension,
-              maxScore: r.maxScore,
-              // alertTriggered 不传：历史报告拿不到这个信息（assessment 表没有这一列），
-              // 传 false 又会被组件当成「确定没触发」——留空，让那一段根本不渲染。
-          };
-      });
-      /** 点顶部「报告」：切视图 + 首次才拉数据 */
-      function openReport() {
-          activeNav.value = 'report';
-          // 懒加载：切来切去不该反复打接口。`error` 态不自动重试（可能后端没起，
-          // 自动重试只会让用户看到转圈 → 报错 → 转圈的循环），交给卡上的「重试」。
-          if (reportState.value === 'idle')
-              loadReport();
-      }
       /**
        * 点顶部「地址检测」：切到检测视图。
        *
@@ -7772,22 +7171,6 @@ const OrbNoise = {
        */
       function goDetect() {
           activeNav.value = 'detect';
-      }
-      async function loadReport(force = false) {
-          if (reportState.value === 'loading')
-              return;
-          if (!force && reportState.value === 'ready')
-              return;
-          reportState.value = 'loading';
-          try {
-              const data = await getLatestReport();
-              report.value = data;
-              reportState.value = data ? 'ready' : 'empty';
-          }
-          catch {
-              // 请求层已经弹过统一的 toast（见 api/request.ts），这里只负责页面内的错误态。
-              reportState.value = 'error';
-          }
       }
       /** 回到对话视图 */
       function goChatView() {
@@ -8201,8 +7584,6 @@ const OrbNoise = {
           ? '回车开始检测'
           : '回车发送，Shift+回车换行'));
 
-      const scanRunning = computed(() => scan.running);
-
       const composerDisabled = computed(() => (activeNav.value === 'detect'
           ? scan.running
           : !chat.canSend));
@@ -8229,53 +7610,6 @@ const OrbNoise = {
           onSend();
       }
 
-      function goScalePage() {
-          router.push('/scales');
-      }
-      /** 「依据」只在首条已完成的 AI 回复上出现一次，重复展示没有信息增量 */
-      const firstAiIndex = computed(() => chat.messages.findIndex((m) => m.role === 'ai'));
-      const basisText = computed(() => linkedAssessment.value
-          ? `${linkedScale.value?.name ?? '心理测评'} · ${linkedAssessment.value.rawLevel || linkedAssessment.value.riskLevel}`
-          : '');
-      function showBasis(m, index) {
-          return m.role === 'ai' && !m.streaming && index === firstAiIndex.value && !!basisText.value;
-      }
-      const crisisOn = computed(() => chat.crisisDetected || linkedAssessment.value?.crisisFlag === 1);
-      /**
-       * 能否承诺「已为你转接人工」。
-       *
-       * 只在确实建了 CRISIS 工单的路径上为真：
-       * ① reason=INPUT（居民自己表达了危机 → 后端 crisisStream 建工单）；
-       * ② 会话关联的测评危机项阳性（测评提交时 AlertEngine 建工单）。
-       * 模型输出被安全护栏拦下（reason=OUTPUT）时没有工单在流转 ——
-       * 那时说「已为你转接」就是一句不会兑现的话，在心理场景里比不承诺更伤人。
-       */
-      const transferPromised = computed(() => chat.crisisReason === 'INPUT' || linkedAssessment.value?.crisisFlag === 1);
-      /**
-       * 状态说明。
-       * rawLevel（临床五级）与 riskLevel（系统四档）会不一致：危机项阳性时 rawLevel 仍可能是「轻度」。
-       * 两者并列展示会自相矛盾，因此危机时直接说明危机项状态。
-       *
-       * 2026-10-22 起改为按**卡片展示的那条**（`sideAssessment`）算，不再是「会话关联的那条」。
-       */
-      const sideStatusText = computed(() => {
-          const a = sideAssessment.value;
-          if (!a)
-              return '';
-          return a.crisisFlag === 1 ? '危机项阳性，需人工介入' : RISK_LEVEL_DESC[a.riskLevel];
-      });
-      /** 卡片脚注：是本次关联的就写「已作为对话背景」，否则写完成日期 */
-      const sideNote = computed(() => {
-          const a = sideAssessment.value;
-          if (!a)
-              return '';
-          const when = sideIsLinked.value ? '已作为对话背景' : monthDay(a.createdAt) ? `完成于 ${monthDay(a.createdAt)}` : '';
-          return when ? `${sideStatusText.value} · ${when}` : sideStatusText.value;
-      });
-      function firstReason(reason) {
-          const parts = (reason || '').split('；').map((s) => s.trim()).filter(Boolean);
-          return parts.length ? parts[0] : '综合擅长方向与接诊情况排序靠前';
-      }
       /* ==================== 自动滚动到底部 ==================== */
       /**
        * 距底部多少像素内算「贴着底部」。
@@ -8553,123 +7887,37 @@ const OrbNoise = {
           if (!text || chat.sending || chat.sessionId === null)
               return;
           input.value = '';
-          const sid = chat.sessionId;
           await chat.send(text);
-          await maybeEnterRecommendFlow(sid);
       }
       async function sendPreset(text) {
           if (chat.sending || chat.sessionId === null)
               return;
-          const sid = chat.sessionId;
           await chat.send(text);
-          await maybeEnterRecommendFlow(sid);
       }
       /**
        * 重试最后一次失败的提问。
        * store 里会把失败的那一轮整体回退再重发，所以这里不需要清空输入框或另建气泡。
        */
       async function onRetry() {
-          const sid = chat.sessionId;
           await chat.retry();
-          await maybeEnterRecommendFlow(sid);
-      }
-      /* ==================== 推荐流程 ==================== */
-      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-      /**
-       * 本轮结束后是否要进入推荐流程。
-       *
-       * <p>判据只有服务端给的那一个标记（`recommend` 事件）—— 前端不自己认关键词，
-       * 因为「AI 问过没有」是这段判定的另一半，而那一半只有服务端看得到。
-       *
-       * @param sid 本轮开始时记下的会话 id。必须提前留住：动画结束后会话会被关闭，
-       *            那时 `chat.sessionId` 已经变成 null，而跳转还需要它去取关联测评。
-       */
-      async function maybeEnterRecommendFlow(sid) {
-          if (!chat.recommendAccepted || sid === null)
-              return;
-          // 消费掉标记：否则重试或再发一条消息会重复播一次动画
-          chat.recommendAccepted = false;
-          await playAnalyzeAndJump(sid);
-      }
-      /**
-       * 播「AI 正在分析」动画，结束后结束会话并跳转到推荐结果页。
-       *
-       * <p>动画放在前端而不是「后端算完再返回」：算推荐本身是毫秒级的，
-       * 让用户等一个真实的慢请求既无意义又会拖长首屏。
-       * 这里要表达的是**因果**（我看了你的测评、你的话，才挑出这几位医生），
-       * 而因果是可以用文案讲清楚的，不必真等。
-       */
-      async function playAnalyzeAndJump(sid) {
-          analyzing.value = true;
-          analyzeStep.value = 0;
-          // 逐步点亮。用定时器而不是纯 CSS 动画：步骤文案要跟着状态变，
-          // 而「走到第几步」还要参与「跳转前是否等够时间」的判断 —— 两件事共用一份状态。
-          for (let i = 1; i <= ANALYZE_STEPS.length; i++) {
-              await wait(ANALYZE_STEP_MS);
-              analyzeStep.value = i;
-          }
-          await wait(ANALYZE_TAIL_MS);
-          /*
-           * 这里**不再关闭会话**。
-           *
-           * 原先关它是为了「用户不会再回到这个页面，别在历史列表里留一条没关掉的记录」——
-           * 而「历史会话」功能已经取消，聊天框展示的是这个居民唯一的一段对话，
-           * 他随时可能再点「AI 问诊」接着聊。关掉会得到一个只能看不能发的会话
-           * （后端按状态拒写），下次进来就成了「刚打开就坏了」。
-           */
-          router.push(`/ai-recommend?sessionId=${sid}`);
-      }
-      async function loadDoctors() {
-          if (chat.sessionId === null)
-              return;
-          doctorLoading.value = true;
-          doctorFailed.value = false;
-          try {
-              doctors.value = await getRecommendDoctors(chat.sessionId, 3);
-          }
-          catch {
-              // 推荐失败不影响对话主链路：右栏降级为空态，而「医生」视图会显示错误态 + 重试
-              doctorFailed.value = true;
-          }
-          finally {
-              doctorLoading.value = false;
-          }
       }
       /**
        * 开启新会话。
        *
-       * <p>唯一的入口是「会话已结束」提示条上那个按钮 —— 正常情况下每个居民只有
+       * <p>唯一的入口是「会话已结束」提示条上那个按钮 —— 正常情况下每个使用者只有
        * 一条进行中的会话，进页面就是那一条，不需要也不该有「换个会话」的操作。
-       *
-       * <p>从测评页跳来的场景（URL 带 assessmentId）要沿用这个关联，否则新会话会丢掉
-       * 测评背景 —— 那会让 AI 一上来就问「你最近怎么样」，而系统里明明有刚做完的测评。
        */
       async function onNewSession() {
-          const assessmentId = route.query.assessmentId ? Number(route.query.assessmentId) : null;
-          const sid = await chat.startNewSession(assessmentId);
+          const sid = await chat.startNewSession(null);
           if (sid === null) {
               message.error('开启新会话失败，请稍后重试');
               return;
           }
           input.value = '';
-          await loadDoctors();
           // 新会话从空白开始，恢复跟滚意图 —— 否则上一段对话里「用户往上翻过」
           // 留下的 stickToBottom=false 会带过来，导致新会话的第一条回复不跟随。
           stickToBottom = true;
           scheduleScrollToBottom();
-      }
-      /**
-       * 头部「推荐医生」按钮：播分析动画，然后跳到 AI 推荐结果页。
-       *
-       * 与「用户答应接受推荐」走**同一条**路径（{@link playAnalyzeAndJump}）。
-       * 只留一个实现，是因为两条路径分头写的话，其中一条迟早会漏掉「带上 sessionId」
-       * 这一步，而那种漏不报错，只表现为推荐结果页拿不到关联测评。
-       */
-      async function onClickRecommend() {
-          const sid = chat.sessionId;
-          if (sid === null)
-              return;
-          await playAnalyzeAndJump(sid);
       }
       /** 清空弹窗的开关 */
       const clearOpen = ref(false);
@@ -8799,26 +8047,17 @@ const OrbNoise = {
               footObserver = new ResizeObserver(() => syncFootHeight());
               footObserver.observe(footRef.value);
           }
-          const assessmentId = route.query.assessmentId ? Number(route.query.assessmentId) : null;
-          // 关联测评卡依赖量表与历史，两个请求不阻塞会话建立
-          store.loadScales();
-          store.loadHistory().catch(() => undefined);
           /*
-           * 进入页面只需要做一件事：把「这个居民的这段对话」装进 store。
+           * 进入页面只需要做一件事：把「这段对话」装进 store。
            *
-           * 走哪条路交给 `chat.enter()` 判断 —— 带 assessmentId（从测评结果页发起）
-           * 就直接开：后端会复用同一条会话并把这次测评关联上，所以记录不会断；
-           * 否则先恢复最近一段对话，确实没有才新建。
-           *
+           * 走哪条路交给 `chat.enter()` 判断 —— 先恢复最近一段对话，确实没有才新建。
            * 这里刻意不再自己写一遍分支：页面侧多一份判断，迟早会与 store 那套漂移，
            * 而漂移的表现恰好是「有时进来看不到之前的记录」—— 不报错，最难查。
            */
-          if (!(await chat.enter(assessmentId))) {
+          if (!(await chat.enter())) {
               message.error('开启会话失败，请稍后重试');
               return;
           }
-          if (!doctors.value.length)
-              await loadDoctors();
           // 进入页面时恢复跟滚意图。
           // 恢复出来的历史会话若曾「用户往上翻过」，上一轮留下的 stickToBottom=false
           // 会跟着页面生命周期残留下来 —— 表现是「刚进来时 AI 回复不往下跟」，
@@ -8851,16 +8090,10 @@ const OrbNoise = {
             showQuickPrompts,
             promptsReady,
             applyQuickPrompt,
-            ANALYZE_STEPS,
-            ANALYZE_STEP_MS,
-            ANALYZE_TAIL_MS,
             WAIT_COPY,
             WAIT_COPY_FALLBACK,
             SLOW_TIP_SECONDS,
-            route,
-            router,
             chat,
-            store,
             waitTick,
             waitTimer,
             thinkingText,
@@ -8872,33 +8105,12 @@ const OrbNoise = {
             bodyRef,
             footRef,
             footObserver,
-            doctors,
-            doctorLoading,
-            doctorFailed,
-            analyzing,
-            analyzeStep,
             sideOpen,
             activeNav,
-            topDoctors,
-            linkedAssessmentId,
-            linkedAssessment,
-            linkedScale,
-            latestAssessment,
-            sideAssessment,
-            sideScale,
-            sideIsLinked,
-            doctorBasis,
-            monthDay,
-            report,
-            reportState,
-            reportView,
-            openReport,
-            loadReport,
             goChatView,
             /* ---- 接入体检：地址检测 / 检测报告 ---- */
             SCAN_STAGES,
             scan,
-            scanRunning,
             reportList,
             reportListState,
             reportDetail,
@@ -8923,15 +8135,6 @@ const OrbNoise = {
             gradeOfScore,
             dimLabel,
             dimBars,
-            goScalePage,
-            firstAiIndex,
-            basisText,
-            showBasis,
-            crisisOn,
-            transferPromised,
-            sideStatusText,
-            sideNote,
-            firstReason,
             NEAR_BOTTOM_PX,
             stickToBottom,
             scrollRaf,
@@ -8950,12 +8153,7 @@ const OrbNoise = {
             onSend,
             sendPreset,
             onRetry,
-            wait,
-            maybeEnterRecommendFlow,
-            playAnalyzeAndJump,
-            loadDoctors,
             onNewSession,
-            onClickRecommend,
             clearOpen,
             clearing,
             openClearDialog,

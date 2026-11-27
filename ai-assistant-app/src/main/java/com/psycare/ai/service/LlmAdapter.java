@@ -4,18 +4,20 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 回复生成适配器 —— <b>后续开发新 AI 助手时唯一需要替换的地方</b>。
+ * 回复生成适配器 —— <b>后续接真实模型时唯一需要替换的地方</b>。
  *
  * <p>职责边界刻意划清楚：
  * <ul>
  *   <li>{@code LlmAdapter}（本接口的实现）：决定「这一轮说什么、走哪条路径」
- *       —— 正常回复、危机短路、上游降级、输出护栏、转介、追问建议，都是业务判定；</li>
+ *       —— 正常回复、上游降级、输出护栏、追问建议，都是业务判定；</li>
  *   <li>{@code ReplyEngine}：只负责「按 SSE 协议把剧本发成事件」+ 落库，
- *       不掺任何业务判断。事件顺序改协议时只动 Engine。</li>
+ *       不掺任何业务判断。事件顺序改协议时只动 Engine；</li>
+ *   <li>{@link RepoAssistantPrompt}：人设与约束的唯一来源，由 Engine 注入到 Request。</li>
  * </ul>
  *
  * <p>接真实模型时：新写一个 {@code @Component} 实现本接口（内部用 WebClient /
- * OpenAI 兼容客户端流式读取），Mock 实现加 {@code @ConditionalOnProperty} 或删掉即可。
+ * OpenAI 兼容客户端流式读取，把 {@code request.systemPrompt()} 作为 messages[0]），
+ * Mock 实现加 {@code @ConditionalOnProperty} 或删掉即可。
  * 控制器、状态机、前端一行都不用改。
  */
 public interface LlmAdapter {
@@ -24,12 +26,19 @@ public interface LlmAdapter {
     record Request(
             long sessionId,
             String content,
-            /** 居民第几轮发言，1-based */
+            /** 用户第几轮发言，1-based */
             int turn,
             String stage,
-            /** 上一轮 AI 回复原文：服务端判定「是否问过推荐医生」的唯一依据 */
+            /** 上一轮 AI 回复原文：服务端判定「是否已给过建议」的唯一依据 */
             String lastAiContent,
-            int historySize) {
+            int historySize,
+            /**
+             * 系统提示词全文（来自 {@link RepoAssistantPrompt}）。
+             *
+             * <p>由 {@link ReplyEngine} 统一注入，适配器直接把它作为 messages[0] 发出去，
+             * <b>不要</b>在适配器里另写一份人设 —— 换模型时人格漂移就是这么来的。
+             */
+            String systemPrompt) {
     }
 
     /** error 事件的内容：只放归类后的文案与错误码，不放上游响应体 */
@@ -78,12 +87,14 @@ public interface LlmAdapter {
         }
 
         /**
-         * 危机路径。
+         * 输出护栏路径（协议保留，当前 Mock 不触发）。
          * <ul>
-         *   <li>{@code reason=INPUT}：居民自己表达了危机 → 不调模型，crisis 在 token 之前；</li>
-         *   <li>{@code reason=OUTPUT}：模型输出被护栏拦下 → 先流出若干 token，再 crisis + override。</li>
+         *   <li>{@code reason=OUTPUT}：模型输出被护栏拦下 → 先流出若干 token，再 crisis + override。
+         *       接真实模型后用于「回复里带了不该说的东西」的兜底；</li>
+         *   <li>{@code reason=INPUT}：输入侧直接短路，不调模型。本轮业务（仓库体检）
+         *       没有「危机拦截」这种场景，保留它是为了不改 SSE 协议契约。</li>
          * </ul>
-         * 两条路径都不生成 followups（服务端不诱导继续追问）。
+         * 两条路径都不生成 followups（不诱导用户继续追问被拦内容）。
          */
         public static Reply crisis(String reason, String rawText, List<String> tokens,
                                    String overrideText) {

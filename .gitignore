@@ -22,3 +22,6 @@ Thumbs.db
 
 # 运行时数据：报告 JSON 与克隆临时目录，不进仓库
 data/
+
+# 本地 AI 工作数据（记忆日志等），不进仓库
+.workbuddy/

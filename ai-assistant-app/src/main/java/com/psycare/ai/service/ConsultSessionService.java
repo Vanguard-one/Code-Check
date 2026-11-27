@@ -24,7 +24,7 @@ import java.util.stream.Collectors;
  * <p>保留下来的语义（都是前端依赖的契约，别顺手简化掉）：
  * <ul>
  *   <li>{@code open()} 幂等：一个 owner 只有一条 OPEN 会话，有就复用并更新关联 id；</li>
- *   <li>{@code clearMessages()} 只删消息，保留 summary 与阶段；</li>
+ *   <li>{@code clearMessages()} 只删消息，保留阶段；</li>
  *   <li>列表按 id 倒序、最多 5 条（截断在服务端，前端不做二次截断）；</li>
  *   <li>阶段由服务端推进，前端只展示 —— stage 存字段，不交给客户端自增。</li>
  * </ul>
@@ -35,18 +35,18 @@ import java.util.stream.Collectors;
 public class ConsultSessionService {
 
     /** 与前端 STAGE_FLOW 一一对应：改枚举名或顺序必须两端同步 */
-    public static final String[] STAGE_NAMES = {"OPENING", "CHIEF_COMPLAINT", "SUMMARY_REFERRAL"};
-    public static final String[] STAGE_LABELS = {"建立联结", "主诉澄清", "建议转介"};
+    public static final String[] STAGE_NAMES = {"LOCATE", "EVIDENCE", "ADVICE"};
+    public static final String[] STAGE_LABELS = {"确认要测什么", "解读检测结果", "给出接入建议"};
     public static final String[] STAGE_GOALS = {
-            "共情、确认来意，问一个最关键的问题",
-            "追问程度与生活影响，累计不超过 3 个问题",
-            "复述、给建议，并询问是否需要推荐医生",
+            "说清能测什么、边界在哪，把用户引到输入框开始检测",
+            "引用分数与具体问题项（编号 + 文件 + 行号），不臆造数据",
+            "按「先改哪条」的优先级给可执行动作，并询问是否要逐条展开",
     };
     public static final int STAGE_TOTAL = STAGE_NAMES.length;
 
-    /** 命中即视为「换话题」：唯一允许阶段倒退的路径（建议转介 → 主诉澄清） */
+    /** 命中即视为「换话题」：唯一允许阶段倒退的路径（给完建议 → 回到解读） */
     private static final List<String> TOPIC_WORDS =
-            List.of("其实", "另外我还", "换个话题", "最难受的是", "说起来还有");
+            List.of("换个仓库", "另外那个", "还有一个仓库", "再说一个", "别的仓库", "重新测");
 
     private static final DateTimeFormatter TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
