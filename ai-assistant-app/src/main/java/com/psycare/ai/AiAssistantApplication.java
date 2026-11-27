@@ -5,14 +5,16 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 
 /**
- * AI 问诊小助手 · 独立可运行工程入口。
+ * Git 仓库接入体检 · 独立可运行工程入口。
  *
  * <p>拖进 IDEA 后直接运行本类（或 {@code mvn spring-boot:run}），
- * 浏览器打开 {@code http://localhost:18989/api/} 即是完整的 AI 问诊小助手。
+ * 浏览器打开 {@code http://localhost:18989/api/} 即完整页面。
  *
- * <p>工程内不含任何数据库、缓存、向量库或大模型密钥依赖：
- * 会话与消息存在 {@code ConsultSessionService} 的内存 Map 里，
- * 回复由 {@code MockLlmAdapter} 按原系统 SSE 契约生成。
+ * <p>工程内不含数据库、缓存、向量库：会话与消息存在 {@code ConsultSessionService}
+ * 的内存 Map 里，报告落 {@code data/reports} 的 JSON 文件。
+ *
+ * <p>回复由 {@code ChatLlmAdapter} 调真实模型生成；没配 {@code REPO_CHECK_AI_KEY}
+ * 时自动委托给 {@code MockLlmAdapter} 的本地话术，零配置也能跑通。
  */
 @SpringBootApplication
 @ConfigurationPropertiesScan

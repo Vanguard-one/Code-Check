@@ -54,7 +54,7 @@ public class AiProperties {
 
     /** 有 key、且总开关打开，才算真的可用。 */
     public boolean isConfigured() {
-        return enabled && apiKey != null && !apiKey.isBlank();
+        return enabled && !getApiKey().isBlank();
     }
 
     public boolean isEnabled() {
@@ -82,7 +82,17 @@ public class AiProperties {
     }
 
     public String getApiKey() {
-        return apiKey;
+        if (apiKey != null && !apiKey.isBlank()) {
+            return apiKey;
+        }
+        // 兜底：DeepSeek 官方 SDK 的通用变量名，本机 / CI 上通常已经配好了，
+        // 没必要为了这个项目再复制一份。放在 Java 而不是 yml 的嵌套占位符里，
+        // 是为了「读不到就是空」这件事一眼可见、可单测，不依赖占位符的解析细节。
+        //
+        // 只兜底 DEEPSEEK_API_KEY，不兜底 OPENAI_API_KEY：默认 base-url 指向 DeepSeek，
+        // 拿 OpenAI 的 key 去请求 DeepSeek 只会换回一个 401，比「没配」更难排查。
+        String fallback = System.getenv("DEEPSEEK_API_KEY");
+        return fallback == null ? "" : fallback.trim();
     }
 
     public void setApiKey(String apiKey) {

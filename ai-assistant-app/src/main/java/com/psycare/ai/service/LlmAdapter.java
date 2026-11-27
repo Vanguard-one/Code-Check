@@ -38,7 +38,14 @@ public interface LlmAdapter {
              * <p>由 {@link ReplyEngine} 统一注入，适配器直接把它作为 messages[0] 发出去，
              * <b>不要</b>在适配器里另写一份人设 —— 换模型时人格漂移就是这么来的。
              */
-            String systemPrompt) {
+            String systemPrompt,
+            /**
+             * 当前检测报告的事实摘要（分数、四维、按严重度排序的问题条目）。
+             *
+             * <p>没有关联报告时是空串，不是 null —— 适配器拼提示词时少一处判空。
+             * 内容全部来自规则引擎的落库结果，适配器只能转述，不能增补。
+             */
+            String reportContext) {
     }
 
     /** error 事件的内容：只放归类后的文案与错误码，不放上游响应体 */

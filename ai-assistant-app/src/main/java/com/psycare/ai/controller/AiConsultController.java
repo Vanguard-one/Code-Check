@@ -1,6 +1,7 @@
 package com.psycare.ai.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.psycare.ai.check.ReportStore;
 import com.psycare.ai.model.AiConsultVo;
 import com.psycare.ai.model.ChatRequest;
 import com.psycare.ai.model.ConsultSession;
@@ -136,7 +137,7 @@ public class AiConsultController {
             writeJson(response, Result.fail(400, "会话已结束"));
             return;
         }
-        replyEngine.stream(session, request.getContent(), response);
+        replyEngine.stream(session, request.getContent(), request.getReportId(), response);
     }
 
     private void writeJson(HttpServletResponse response, Result<?> body) throws IOException {
@@ -147,8 +148,21 @@ public class AiConsultController {
         response.getWriter().flush();
     }
 
-    /** 接真实鉴权时改这里：从 JWT / SecurityContext 取用户 id */
+    /**
+     * 会话归属。
+     *
+     * <p><b>优先用 {@code X-Owner-Id}</b>，没有才退回 {@code Authorization} 里的值。
+     * 顺序不能反：检测和报告都按 {@code X-Owner-Id} 归属，如果对话走 Bearer 分支，
+     * 同一个浏览器在两边就是两个不同的 owner —— 助手按会话 owner 去取报告必然取不到，
+     * 而且不报错，只是回答变回泛泛而谈，排查起来极费劲。
+     *
+     * <p>接真实鉴权时改这里：从 JWT / SecurityContext 取用户 id，并删掉匿名兜底。
+     */
     private String owner(HttpServletRequest http) {
+        String anon = http.getHeader("X-Owner-Id");
+        if (anon != null && !anon.isBlank()) {
+            return ReportStore.normalizeOwner(anon);
+        }
         String header = http.getHeader("Authorization");
         if (header != null && header.startsWith("Bearer ") && header.length() > 7) {
             return header.substring(7).trim();

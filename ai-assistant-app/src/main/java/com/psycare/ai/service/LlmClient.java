@@ -70,6 +70,17 @@ public class LlmClient {
      * @throws LlmException 网络失败、非 2xx、响应结构不符
      */
     public String complete(String system, String user, int maxTokens) {
+        return complete(system, user, maxTokens, props.getTimeoutSeconds());
+    }
+
+    /**
+     * 同上，但可指定超时。
+     *
+     * <p>对话链路要单独收紧超时：检测报告可以等 20 秒（用户在看进度条），
+     * 但聊天里让人干等 20 秒才蹦出一句「连不上」是无法接受的，
+     * 所以对话用更短的超时，到点立刻降级到本地话术。
+     */
+    public String complete(String system, String user, int maxTokens, int timeoutSeconds) {
         if (!props.isConfigured()) {
             throw new LlmException("AI_NOT_CONFIGURED", "未配置模型密钥");
         }
@@ -89,7 +100,7 @@ public class LlmClient {
         HttpRequest request;
         try {
             request = HttpRequest.newBuilder(URI.create(endpoint))
-                    .timeout(Duration.ofSeconds(props.getTimeoutSeconds()))
+                    .timeout(Duration.ofSeconds(timeoutSeconds))
                     .header("Content-Type", "application/json")
                     .header("Authorization", "Bearer " + props.getApiKey())
                     .POST(HttpRequest.BodyPublishers.ofString(
@@ -103,7 +114,7 @@ public class LlmClient {
         try {
             response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (java.net.http.HttpTimeoutException e) {
-            throw new LlmException("AI_TIMEOUT", "模型响应超时（" + props.getTimeoutSeconds() + "s）");
+            throw new LlmException("AI_TIMEOUT", "模型响应超时（" + timeoutSeconds + "s）");
         } catch (Exception e) {
             // 断开 / DNS / TLS：只留归类信息，不把底层异常栈抛给上层当文案
             throw new LlmException("AI_UNAVAILABLE", "无法连接模型服务：" + e.getClass().getSimpleName());

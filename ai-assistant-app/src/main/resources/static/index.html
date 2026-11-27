@@ -5300,6 +5300,19 @@ a:hover {
   if (qs.get('token')) localStorage.setItem('token', qs.get('token'));
   function api(p) { return CONFIG.baseUrl.replace(/\/+$/, '') + p; }
   function getToken() { return CONFIG.token || localStorage.getItem('token') || ''; }
+  /**
+   * 匿名单的存储键与读取器。
+   *
+   * <p>检测、报告、对话三处必须用**同一个** id：报告的归属靠它，对话会话的 owner
+   * 也必须是它 —— 否则「基于刚才那份报告回答」时，后端按会话 owner 去取报告会取不到，
+   * 而且失败是静默的（摘要为空，助手只是答得泛泛，报错都不会有）。
+   *
+   * <p>放在 IIFE 顶层而不是 setup 里：`chatStream` 在 setup 之外，需要自己读得到。
+   */
+  const OWNER_KEY = 'repo-check-owner-id';
+  function getOwnerId() {
+    try { return localStorage.getItem(OWNER_KEY) || ''; } catch { return ''; }
+  }
   function __uid() { return 'wb-uid-' + (++__uidSeed); }
   let __uidSeed = 0;
 
@@ -5319,11 +5332,21 @@ a:hover {
   const message = toast;
 
   /* ==================== HTTP 层（axios -> 原生 fetch，行为对齐 api/request.ts） ==================== */
+  /**
+   * 统一的请求头。
+   *
+   * <p>{@code X-Owner-Id} 必须出现在**所有**对话请求上，不能只加在发消息那一条：
+   * 开会话时没带、发消息时带了，同一个浏览器在服务端就是两个身份 ——
+   * 会话归 anonymous、请求归 UUID，直接 403「无权访问该会话」。
+   * 前端只能看到「对话中断」，看不出是身份对不上。
+   */
   function authHeaders(withJson) {
     const h = {};
     if (withJson) h['Content-Type'] = 'application/json';
     const t = getToken();
     if (t) h['Authorization'] = 'Bearer ' + t;
+    const o = getOwnerId();
+    if (o) h['X-Owner-Id'] = o;
     return h;
   }
   async function parseBody(res) {
@@ -5479,16 +5502,24 @@ const DONE_MARK = '[DONE]';
  * 4. **必须解析 `event:` 字段**。只认 `data:` 会把 `error` 事件里的
  *    `{"code":"LLM_..."}` 当成正文拼进气泡 —— 用户会在聊天内容里看到一段 JSON。
  */
-async function chatStream(sessionId, content, handlers, signal) {
-    const token = getToken();
+/**
+ * 发起一轮对话（SSE）。
+ *
+ * `opts.reportId` 是「这一轮要基于哪份检测报告来答」，由调用方按当前上下文给：
+ * 后端会按 id 取出报告、压成摘要喂给模型。不给就是纯闲聊 —— 助手不会瞎猜结论。
+ * `opts.signal` 用于中断请求。
+ */
+async function chatStream(sessionId, content, handlers, opts = {}) {
     const response = await fetch(api('/ai-consult/chat'), {
         method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ sessionId, content }),
-        signal,
+        // 必须走同一套头：这里少一个 X-Owner-Id，会话归属就对不上（403）
+        headers: authHeaders(true),
+        body: JSON.stringify({
+            sessionId,
+            content,
+            ...(opts.reportId ? { reportId: opts.reportId } : {}),
+        }),
+        signal: opts.signal,
     });
     if (!response.ok || !response.body) {
         // 401 返回裸 JSON，尽量把后端的 msg 透出来，而不是笼统的"请求失败"
@@ -5994,15 +6025,23 @@ function createChatStore() {
         }
     }
     /**
+     * 上一次真正发送时用的报告 id。
+     *
+     * 存在这里是给「重试」用的：重试只是把上一轮重发一遍，不该把当时的上下文丢掉。
+     * 分工是——视图负责判断「现在该引用哪份报告」，store 只记住最近一次用了什么。
+     */
+    let lastReportId = null;
+    /**
      * 发送一条消息并接收流式回复。
      *
      * 失败**不抛异常**：把失败信息写进 AI 气泡的 `error` 字段，由视图内联展示并提供重试。
      * 抛出去只会让调用方（视图）多写一遍 try/catch，而它并不比气泡更知道该怎么提示。
      */
-    async function send(content) {
+    async function send(content, reportId = lastReportId) {
         const text = content.trim();
         if (!text || sending.value || sessionId.value === null)
             return false;
+        lastReportId = reportId;
         messages.value.push({ ...emptyItem('user'), content: text });
         messages.value.push({ ...emptyItem('ai'), streaming: true });
         // 本轮 AI 气泡的下标。用途是判断「流里的这个回调还属于最后一轮吗」——
@@ -6104,19 +6143,21 @@ function createChatStore() {
                     // 拿到最终内容的那一刻就显示，是唯一不依赖时序推断的判据。
                     followupsPending.value = false;
                 },
-            });
+            }, { reportId });
             return true;
         }
         catch (e) {
             // 连接层失败（网络断开、非事件流响应）：后端还没来得及归类，这里自己造一个
             const last = bubble();
-            last.error = {
-                code: 'NETWORK',
-                msg: e instanceof Error ? e.message : '网络异常，请检查连接后重试',
-                retryable: true,
-            };
-            if (!last.content)
-                last.content = '（对话中断，未能收到任何回复）';
+            const msg = e instanceof Error ? e.message : '网络异常，请检查连接后重试';
+            last.error = { code: 'NETWORK', msg, retryable: true };
+            if (!last.content) {
+                // 「无权访问 / 会话不存在」不是网络问题，是身份或会话失效。
+                // 统一显示成「对话中断」会把人引去查网络，得说清楚该怎么办。
+                last.content = /无权|会话不存在|已结束/.test(msg)
+                    ? `（会话已失效：${msg}。刷新页面会自动重新建立会话）`
+                    : '（对话中断，未能收到任何回复）';
+            }
             return false;
         }
         finally {
@@ -7653,8 +7694,7 @@ const OrbNoise = {
          差别只在「URL 从哪来」和「结果怎么呈现」，检测逻辑一行都不在这里。
          ================================================================== */
 
-      /** 匿名单的存储键。名字带前缀，避免与其他页面抢同一个 localStorage 键。 */
-      const OWNER_KEY = 'repo-check-owner-id';
+      /** 匿名单的存储键在 IIFE 顶层定义（OWNER_KEY / getOwnerId），这里直接用。 */
 
       /**
        * 取匿名单，没有就生成。
@@ -8547,17 +8587,30 @@ const OrbNoise = {
           onReplyStart();
           aiBubbleCount = count;
       });
+      /**
+       * 本轮该引用哪份报告。
+       *
+       * <p>判据是「用户此刻在看哪份」：停在「检测报告」视图时以打开的详情为准，
+       * 其余情况用刚扫出来的结果。都不看就返回 null —— 助手会明说自己手上没有报告，
+       * 而不是拿上一个仓库的结论往这个问题上套。
+       */
+      function currentReportId() {
+          if (activeNav.value === 'report') {
+              return reportDetail.value?.id || scan.result?.id || null;
+          }
+          return scan.result?.id || null;
+      }
       async function onSend() {
           const text = input.value.trim();
           if (!text || chat.sending || chat.sessionId === null)
               return;
           input.value = '';
-          await chat.send(text);
+          await chat.send(text, currentReportId());
       }
       async function sendPreset(text) {
           if (chat.sending || chat.sessionId === null)
               return;
-          await chat.send(text);
+          await chat.send(text, currentReportId());
       }
       /**
        * 重试最后一次失败的提问。
