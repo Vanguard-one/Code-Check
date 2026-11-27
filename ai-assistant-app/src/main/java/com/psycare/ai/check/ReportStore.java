@@ -138,6 +138,42 @@ public class ReportStore {
         }
     }
 
+    /**
+     * 清空某个 owner 的全部报告（内存索引 + 磁盘文件一起删）。
+     *
+     * <p>为什么要有这个能力：前端「清空会话」的语义是「回到刚打开的状态」，
+     * 而报告是这份状态里唯一会跨请求存活的东西 —— 只清前端状态的话，
+     * 刷新一次列表，历史又全回来了，用户会认为按钮没生效。
+     *
+     * <p>返回值是**实际删掉的内存记录条数**，用于给用户一句「已删除 N 份报告」。
+     * 文件删除失败只记日志不抛：索引已经清了，列表不会再显示它，
+     * 留一个孤儿文件比让整个清空操作失败更可接受。
+     *
+     * @param owner 匿名单 ID，非法值会被归入 anonymous（与查询口径一致）
+     * @return 清掉的报告条数
+     */
+    public int clearOwner(String owner) {
+        String key = normalizeOwner(owner);
+        List<ScanReport> removed = index.remove(key);
+        int count = removed == null ? 0 : removed.size();
+
+        Path dir = baseDir.resolve(key);
+        if (Files.isDirectory(dir)) {
+            try (var files = Files.list(dir)) {
+                files.forEach(p -> {
+                    try {
+                        Files.deleteIfExists(p);
+                    } catch (IOException e) {
+                        log.warn("报告文件删除失败: {}", p, e);
+                    }
+                });
+            } catch (IOException e) {
+                log.warn("报告目录清理失败: {}", dir, e);
+            }
+        }
+        return count;
+    }
+
     private void deleteFile(String owner, String id) {
         try {
             Files.deleteIfExists(baseDir.resolve(owner).resolve(id + ".json"));

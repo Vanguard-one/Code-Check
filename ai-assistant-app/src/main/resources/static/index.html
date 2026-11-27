@@ -4918,11 +4918,11 @@ a:hover {
         <button
           type="button"
           class="btn btn-ghost"
-          :disabled="!scan.repo || scan.running"
-          :title="scan.repo ? '重新检测 ' + scan.repo : '还没有可复用的地址'"
-          @click="rescan"
+          :disabled="clearing || scan.running || chat.sending"
+          title="清空对话、当前检测结果与全部历史报告"
+          @click="openClearDialog"
         >
-          <span>重新检测</span>
+          <span>{{ clearing ? '正在清空…' : '清空会话' }}</span>
         </button>
         <button
           type="button"
@@ -5024,16 +5024,16 @@ a:hover {
     <!--
       「清空会话」的确认弹窗。
 
-      为什么不用 `Modal.confirm`：它只给「确定 / 取消」两个出口，而这里要区分
-      **两种清空** —— 只清聊天记录（AI 仍记得）与连记忆一起重置（从零开始）。
-      两个出口只能把其中一种藏进正文里，用户会照着直觉点「确定」，
-      而它未必是他要的那种；代价是一整段倾诉记录，且不可恢复。
+      为什么必须先确认：这是全站唯一不可撤销的操作 —— 后端的 DELETE 是真删文件，
+      删掉就没了。而它的入口只有一枚胶囊按钮，误点的代价是**全部历史报告**，
+      二次确认的成本远低于此。
 
-      `centered` 是必需的：a-modal 默认贴顶（top: 100px），
-      在这张只有一屏内容的弹窗上会把视觉重心整体拉到上沿，与页面的居中版式对不上。
+      为什么用自绘节点而不是 `Modal.confirm`：一个出口（「取消 / 确认」）用原生节点
+      二十行就够，引入 modal 组件或建一套弹窗框架都不值得；这里直接复用
+      `.cm-*` 这套既有样式，视觉与页面其余部分一致。
 
-      `:footer="null"` + 自绘底栏：antd 的 footer 只支持两个按钮，
-      三选一的排布、以及「危险项更重」的权重语言都表达不出来。
+      正文用「列出会被删掉什么」而不是一句「确定要清空吗」：用户点下去之前
+      必须知道**报告也会一起删**，否则他以为只是清屏，发现历史没了会认为出了 bug。
     -->
     <div v-if="clearOpen" class="cm-mask" @click.self="clearOpen = false">
       <div class="cm-modal" role="dialog" aria-modal="true" aria-label="清空会话">
@@ -5041,50 +5041,37 @@ a:hover {
           <h3>清空会话</h3>
           <button type="button" class="cm-close" aria-label="关闭" @click="clearOpen = false">×</button>
         </div>
-      <div class="cm-body">
-        <p class="cm-lead">
-          清空后无法恢复，请按需要选择。两种方式对「AI 是否还记得你说过的话」影响不同：
-        </p>
+        <div class="cm-body">
+          <p class="cm-lead">
+            清空后无法恢复。以下内容会被一并删除，页面回到刚打开时的样子：
+          </p>
 
-        <!-- 两个选项各配一句后果说明。名称与下方按钮一一对应，充当图例 ——
-             只靠按钮上那四个字，「聊天记录」和「记忆」的差别是读不出来的。 -->
-        <ul class="cm-list">
-          <li class="cm-item">
-            <span class="cm-tag">只清空聊天记录</span>
-            <span class="cm-desc">
-              屏幕上的对话消失，但 AI 仍记得你说过的内容（前情摘要保留），可以接着聊。
-            </span>
-          </li>
-          <li class="cm-item is-strong">
-            <span class="cm-tag">清空并重置记忆</span>
-            <span class="cm-desc">
-              对话与记忆一并清零，之后是一段全新的咨询，AI 不再记得之前说过的任何内容。
-            </span>
-          </li>
-        </ul>
+          <!-- 三个条目对应 doClearAll 里的三步。名称为「后果清单」而非选项，
+               所以没有可点性 —— 与按钮一一对应靠的是顺序，不靠图例。 -->
+          <ul class="cm-list">
+            <li class="cm-item">
+              <span class="cm-tag">对话记录</span>
+              <span class="cm-desc">AI 小助手里的全部消息，清空后从空白开始。</span>
+            </li>
+            <li class="cm-item">
+              <span class="cm-tag">当前检测</span>
+              <span class="cm-desc">进行中的进度、评分、风险清单与图表都会从页面上消失。</span>
+            </li>
+            <li class="cm-item is-strong">
+              <span class="cm-tag">全部历史报告</span>
+              <span class="cm-desc">「检测报告」里保存的每一份报告都会从服务器删除，无法找回。</span>
+            </li>
+          </ul>
 
-        <div class="cm-ops">
-          <button type="button" class="cm-btn" :disabled="clearing" @click="clearOpen = false">
-            暂不清空
-          </button>
-          <button
-            type="button"
-            class="cm-btn is-primary"
-            :disabled="clearing"
-            @click="doClearKeepMemory"
-          >
-            只清空聊天记录
-          </button>
-          <button
-            type="button"
-            class="cm-btn is-danger"
-            :disabled="clearing"
-            @click="doClearAndReset"
-          >
-            清空并重置记忆
-          </button>
+          <div class="cm-ops">
+            <button type="button" class="cm-btn" :disabled="clearing" @click="clearOpen = false">
+              取消
+            </button>
+            <button type="button" class="cm-btn is-danger" :disabled="clearing" @click="doClearAll">
+              {{ clearing ? '正在清空…' : '确认清空' }}
+            </button>
+          </div>
         </div>
-      </div>
       </div>
     </div>
 
@@ -8165,18 +8152,6 @@ const OrbNoise = {
           }
       }
 
-      /** 右栏「重新检测」：复用上次地址；没有就把输入框里的内容再试一次。 */
-      function rescan() {
-          if (scan.running) return;
-          const url = scan.repo || input.value.trim();
-          if (!url) {
-              message.error('还没有可复用的仓库地址，先粘贴一个');
-              return;
-          }
-          input.value = url;
-          startScan();
-      }
-
       function formatBytes(n) {
           if (!n || n <= 0) return '0 B';
           const units = ['B', 'KB', 'MB', 'GB'];
@@ -8696,134 +8671,116 @@ const OrbNoise = {
               return;
           await playAnalyzeAndJump(sid);
       }
-      /**
-       * 「清空会话」是否可用。
-       *
-       * <p>判据刻意**不只是「有没有消息」**：`summary`（前情摘要）与 `consult_message`
-       * 是两条独立的存储。用户选过「只清空聊天记录」之后，屏幕上一句话都没有了，
-       * 但 AI 依然记得他讲过的内容 —— 若这时把按钮灰掉，「清空并重置记忆」
-       * 就永远点不到了，而那恰恰是最需要它的场景。
-       */
-      const canClear = computed(() => chat.sessionId !== null && !chat.sending && (chat.hasMessages || !!chat.summary));
       /** 清空弹窗的开关 */
       const clearOpen = ref(false);
-      /** 清空进行中：把三个按钮一起锁住，避免连点造成重复删除 / 重复建会话 */
+      /** 清空进行中：把弹窗两个按钮与右栏入口一起锁住，避免连点造成重复删除 */
       const clearing = ref(false);
       /**
-       * 头部「清空会话」按钮：先开确认弹窗，再由用户在两种清空方式里选一个。
+       * 右栏「清空会话」：先开确认弹窗。
        *
-       * <h3>为什么必须先确认</h3>
-       * 这是本页唯一不可撤销的操作。后端是真的 `DELETE`（`consult_message` 没有
-       * `is_deleted` 列），删掉就没了。而它又紧挨着「推荐医生」—— 两个按钮同为胶囊形，
-       * 一旦误点，用户失去的是一整段倾诉记录，且无法恢复。二次确认的成本远低于此。
-       *
-       * <h3>为什么是「一个弹窗两个选项」，而不是两个并排按钮</h3>
-       * 「只清空聊天记录」与「清空并重置记忆」只差一个词，后果却差得很远：
-       * 前者删完 AI 还记得，后者删完从零开始。并排放在头部，用户会按
-       * 「哪个更像我要的」随手点一个 —— 而这个差别不是按钮文案能承担的选择。
-       * 放进弹窗里各配一句后果说明，是在**操作发生之前**把这个差别讲清楚。
+       * <p>这里刻意**不做**「有没有东西可清」的可用性判据，只拦「正在清空」。
+       * 因为这一版清空的范围包含历史报告，而报告列表是懒加载的 ——
+       * 页面刚打开时前端并不知道后端存了几份。按「看起来有没有东西」把按钮灰掉，
+       * 会出现「后端明明有 3 份报告、按钮却是灰的」。宁可可点，由后端回报实际删了几条。
        */
       function openClearDialog() {
-          if (!canClear.value)
+          if (clearing.value)
               return;
           clearOpen.value = true;
       }
       /**
-       * 选项一：只清空聊天记录，**保留上下文记忆**。
+       * 把检测相关的所有前端状态退回初始值。
        *
-       * <p>后端 `clear-messages` 只删 `consult_message` 的行，不碰
-       * `consult_session.summary` —— 所以屏幕清空了，AI 下一轮拿到的 L4 前情摘要
-       * 仍是原来那份，它依然记得用户说过什么。这正是这个选项的定义，不是「没清干净」。
-       * 阶段（Redis `stageStore`）同样不动：用户已经讲过的内容不该因为清屏就倒退回开场，
-       * 否则 AI 会重新问一遍问过的事，与保留下来的摘要自相矛盾。
+       * <p>为什么单独抽一个函数：`startScan` 开头那段赋值和这里要清的是同一批字段，
+       * 两处各写一遍，将来加字段必然漏掉一边 —— 而漏掉的表现是「清空后还残留上一次的
+       * commit / 分支」，不报错，只能靠肉眼发现。
+       *
+       * <p>图表实例不在这里 dispose：视图一 `v-if` 卸载，容器就没了，
+       * `setOption` 会作用在已脱离文档的节点上（无害但无意义）。回到检测视图时
+       * `renderCharts` 会重新 init。
        */
-      async function doClearKeepMemory() {
-          if (clearing.value)
-              return;
-          clearing.value = true;
-          try {
-              const deleted = await chat.clearMessages();
-              if (deleted === null) {
-                  message.error('清空失败，请稍后重试');
-                  return;
-              }
-              clearOpen.value = false;
-              // 给的是「删掉了多少条」而不是笼统的「已清空」：用户能据此确认
-              // 确实作用在了这次会话上，而不是点了个没反应的按钮
-              message.success(deleted > 0 ? `已清空 ${deleted} 条聊天记录` : '当前没有可清空的记录');
-              // 列表清空后内容高度归零，滚动位置失去意义，直接贴回顶部即可
-              if (bodyRef.value)
-                  bodyRef.value.scrollTop = 0;
-          }
-          finally {
-              clearing.value = false;
-          }
+      function resetScanState() {
+          scan.running = false;
+          scan.repo = '';
+          scan.repoName = '';
+          scan.commit = '';
+          scan.branch = '';
+          scan.stageIndex = 0;
+          scan.message = '';
+          scan.findings = [];
+          scan.result = null;
+          scan.error = '';
       }
       /**
-       * 选项二：清空聊天记录，并**彻底重置记忆** —— 相当于从零开始一段全新的咨询。
+       * 「清空会话」：对话 + 当前检测 + 全部历史报告，一起清掉，回到刚打开的样子。
        *
-       * <h3>为什么必须先 close 再 open，光把 sessionId 丢掉是不够的</h3>
-       * 后端 `AiConsultService.openSession` 对每个居民**只保留一条 OPEN 会话**：
-       * 已有就复用。所以「先清空本地 id 再开一条」（= store 的 `startNewSession`）
-       * 是无效的 —— 后端会把原来那条连同它的 `summary`（记忆本体）和阶段一起还回来，
-       * 界面看起来「重置过了」，AI 却仍然记得。必须先把旧会话置为 CLOSED，
-       * 后端找不到 OPEN 的，才会真的 insert 一条新的。
-       * （`closeSession` 顺带清掉 Redis 里的阶段状态 —— 那是记忆里「阶段」那一半。）
+       * <h3>三步为什么是这个顺序</h3>
+       * ① 先删后端的报告（唯一有网络失败可能的步骤，放最前面 —— 失败了可以直接
+       *    报错返回，不会出现「界面清空了、磁盘上还留着」这种前后端不一致）；
+       * ② 再清对话消息；③ 最后清纯前端状态并切视图，前两步都完成后界面才动，
+       *    用户不会看到「先空一下，结果又被拉回来」。
        *
-       * <h3>顺序不能反</h3>
-       * `close()` 之后 store 的 `sessionId` 就被置空了，再想删消息也没有 id 可用。
-       * 所以是「先删消息 → 再关会话 → 最后开新的」。
-       *
-       * <h3>刻意不带 assessmentId</h3>
-       * 这一项的定义就是「从零开始」。把上一段咨询的测评背景带进新会话，
-       * 等于 AI 一开口就仍然知道你刚做完哪张量表、拿了多少分 —— 那不叫从零开始。
+       * <h3>为什么清对话消息但不重置 sessionId</h3>
+       * `chat.clearMessages()` 只删 `consult_message` 的行，本地 `messages` 一并清空，
+       * 视图立刻变成空态；而 `sessionId` 保留，下一次发送仍然可用。
+       * 若改成 `chat.reset()`（把 id 置空），发送键会因为 `sessionId === null` 变灰 ——
+       * 用户清完就发不出话了，得刷新页面才恢复，这比不清更糟。
        */
-      async function doClearAndReset() {
-          if (clearing.value)
-              return;
-          const sid = chat.sessionId;
-          if (sid === null)
+      async function doClearAll() {
+          if (clearing.value || scan.running)
               return;
           clearing.value = true;
+          let removedReports = 0;
+          let failedReports = false;
           try {
-              // ① 先删消息（「清空会话」里「清空」的那一半）
-              const deleted = await chat.clearMessages();
-              if (deleted === null) {
-                  message.error('重置失败，请稍后重试');
-                  return;
-              }
-              // ② 结束旧会话：后端置 CLOSED，并清掉 Redis 里的阶段状态
+              // ① 后端：删掉本 owner 名下的全部历史报告
               try {
-                  await chat.close();
+                  const resp = await fetch(api('/reports'), {
+                      method: 'DELETE',
+                      headers: { 'X-Owner-Id': ownerId.value },
+                  });
+                  const body = await resp.json();
+                  if (body && body.code === 200)
+                      removedReports = body.data || 0;
+                  else
+                      failedReports = true;
               }
               catch {
-                  /*
-                   * 关不掉（网络 / 5xx）时 store 的 sessionId 已被 close() 的 finally 置空，
-                   * 页面会停在「会话未建立」的假故障态：发不出消息，也没有可点的入口。
-                   * 这里重新 enter() 一次把它挂回去 —— 后端会复用那条仍然 OPEN 的旧会话，
-                   * 用户看到的是「对话还在，重置没成功」，而不是一个动弹不得的空壳。
-                   */
-                  await chat.enter();
-                  message.error('重置失败，请稍后重试');
+                  failedReports = true;
+              }
+              if (failedReports) {
+                  // 报告没删掉就不往下走：否则界面空了、列表一刷新历史又全回来
+                  message.error('历史报告删除失败，请稍后重试');
                   return;
               }
-              // ③ 开一条新会话。旧会话已 CLOSED → 后端找不到 OPEN 的，必定新建一条；
-              //    新会话的 summary 为空 = 记忆清零
-              const newId = await chat.startNewSession();
-              if (newId === null) {
-                  // 同上：别把页面留在「没有会话」的空转状态
-                  await chat.enter();
-                  message.error('重置失败，请稍后重试');
-                  return;
+
+              // ② 对话：只清消息行，保留会话本身（理由见方法注释）
+              if (chat.sessionId !== null && !chat.sending) {
+                  const deleted = await chat.clearMessages();
+                  if (deleted === null) {
+                      message.error('对话记录清空失败，请稍后重试');
+                      return;
+                  }
               }
-              clearOpen.value = false;
-              message.success(deleted > 0 ? `已清空 ${deleted} 条记录，并开始一段全新的咨询` : '已开始一段全新的咨询');
+
+              // ③ 前端状态：检测结果、报告缓存、输入框
+              resetScanState();
+              reportList.value = [];
+              reportListState.value = 'idle';
+              reportDetail.value = null;
               input.value = '';
-              await loadDoctors();
-              // 新会话从空白开始，恢复跟滚意图 —— 否则上一段对话里「用户往上翻过」
-              // 留下的 stickToBottom=false 会带过来，导致新会话的第一条回复不跟随。
+
+              // ④ 回初始界面：AI 小助手视图 + 对话区贴回顶部
+              activeNav.value = 'chat';
               stickToBottom = true;
+              clearOpen.value = false;
+              if (bodyRef.value)
+                  bodyRef.value.scrollTop = 0;
               scheduleScrollToBottom();
+
+              message.success(removedReports > 0
+                  ? `已清空会话，并删除 ${removedReports} 份历史报告`
+                  : '已清空会话');
           }
           finally {
               clearing.value = false;
@@ -8959,7 +8916,6 @@ const OrbNoise = {
             goDetect,
             openReportList,
             openReportDetail,
-            rescan,
             formatBytes,
             shortRepo,
             openRecentReport,
@@ -9000,12 +8956,10 @@ const OrbNoise = {
             loadDoctors,
             onNewSession,
             onClickRecommend,
-            canClear,
             clearOpen,
             clearing,
             openClearDialog,
-            doClearKeepMemory,
-            doClearAndReset,
+            doClearAll,
             onComposerKeydown,
             autoGrow
           };

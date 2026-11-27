@@ -144,6 +144,7 @@ git config --global http.proxy http://127.0.0.1:7890
 | `POST` | `/api/scan` | 检测，返回 SSE 流 |
 | `GET` | `/api/reports` | 当前 owner 的历史报告摘要 |
 | `GET` | `/api/reports/{id}` | 单份报告详情 |
+| `DELETE` | `/api/reports` | 清空当前 owner 的全部历史报告（右栏「清空会话」用），返回删除条数 |
 
 所有请求带 `X-Owner-Id: <uuid>` 表示归属。
 
