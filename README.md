@@ -18,9 +18,24 @@
 
 ### 启动
 
+**方式一：Maven（开发用）**
+
 ```bash
-cd ai-assistant-app
-mvn spring-boot:run
+# 在仓库根目录
+mvn -pl ai-assistant-app spring-boot:run
+
+# 或进入模块目录（等价写法）
+cd ai-assistant-app && mvn spring-boot:run
+```
+
+**方式二：Docker（评审/部署用）**
+
+```bash
+docker build -t repo-check .
+docker run --rm -p 18989:18989 repo-check
+
+# 想把历史报告留下来就挂个卷
+docker run --rm -p 18989:18989 -v repocheck-data:/app/data repo-check
 ```
 
 浏览器打开 **http://localhost:18989/api/**
@@ -28,6 +43,8 @@ mvn spring-boot:run
 端口和 context-path 在 `application.yml` 里：`server.port: 18989`、`servlet.context-path: /api`。改端口不影响前端（前端用相对路径 `/api`）。
 
 > ⚠️ Windows 上如果命令行里的 `java` 是 1.8，用 `mvn spring-boot:run` 没问题（Maven 用的是 `JAVA_HOME`），但直接用 `java -jar` 启动会报 `UnsupportedClassVersionError`。
+
+> 📦 Maven 环境中，`pom.xml` 在根目录只做**聚合**（`<packaging>pom</packaging>`），真正的 Spring Boot 工程在 `ai-assistant-app/`。子模块的 parent 仍是 `spring-boot-starter-parent`，这样版本仲裁留在 Spring Boot 手里，本项目不额外接管。
 
 ### 网络要求
 
@@ -139,10 +156,13 @@ ai-assistant-app/src/main/resources/prompts/repo-assistant-system.md
 
 匹配 Windows 盘符（`C:\`、`D:/`）、`/Users/xxx/`、`/home/xxx/`、`file://`、`/var/www/` 等。
 
-**误报控制优先于召回**，三道过滤器：
+**误报控制优先于召回**，四道过滤器：
 - 不扫 `.md` / `.txt` / `.rst`（文档里出现盘符是在讲解，不是缺陷）
 - 跳过整行注释（`//`、`#`、`*`、`<!--`、`--`、`REM`）
 - 不扫 `package-lock.json` / `yarn.lock` 等锁定文件
+- **豁免系统约定目录**：`/var/lib/apt`、`/usr/local/bin`、`/usr/lib` 这类在任何 Linux 上含义都相同的路径
+
+最后一条的判据值得说清楚：**「绝对路径」不等于「硬编码路径」**。真正要报的是绑定了某台机器或某个用户的路径（`C:\Users\张三\`、`/home/deploy/app`、`D:/WorkBuddy/...`）。把 `/var/lib/apt/lists` 标成风险，只会让报告失去可信度——那是 Dockerfile 里的标准写法。`/opt` 与 `/srv` **不**豁免：它们按惯例就是「放本项目的地方」，出现具体子目录名通常意味着部署路径被写死。
 
 分级：代码文件 HIGH、配置文件 MEDIUM、其他 LOW。
 
@@ -152,12 +172,19 @@ ai-assistant-app/src/main/resources/prompts/repo-assistant-system.md
 |---|---|---|
 | 云厂商密钥 | `sk-...`、`AKIA...`、`AKID...`、`LTAI...`、`AIza...` | HIGH（**一票否决**） |
 | 代码托管令牌 | `ghp_...`、`github_pat_...` | HIGH（一票否决） |
-| 私钥文件 | `-----BEGIN ... PRIVATE KEY-----` | HIGH（一票否决） |
+| 私钥块 | `BEGIN` + base64 正文 + `END` **三件齐全** | HIGH（一票否决） |
 | Bearer 令牌 | `Bearer eyJ...` | HIGH |
 | `.env` 已入库 | 仓库根存在 `.env`（`.env.example` 等模板豁免） | HIGH |
 | 硬编码口令 | `password = "..."` | MEDIUM |
 
 **占位符白名单**：含 `xxx` / `your` / `example` / `placeholder` / `changeme` / `${` / `<` 的命中直接跳过，避免把文档示例当成真密钥。
+
+**私钥必须成块才算泄露。** 只看 `-----BEGIN PRIVATE KEY-----` 这一行会误伤三种正常内容：安全规则的正则文本、文档里的格式说明、以及扫描器**自己的源码**。
+
+> [!warning] 这条规则是被自己的产物教出来的
+> 第一版只匹配单行 BEGIN，结果本工具扫描自身仓库时命中了 `SecretChecker.java` 里的规则字符串，把自己判成「发现真私钥」→ 一票否决 → **0 分**。一份不能通过自身体检的规则表，没有资格给别人打分。
+>
+> 现在的判据是：`BEGIN` 行之后必须存在 `END` 行，且中间至少有一行 ≥32 字符的 base64。真实私钥的结构本来就是这样，所以召回不受影响，单行字面量误报则全部消失。
 
 **报告里的密钥一律脱敏**：只保留前 6 位 + 总长度，例如 `sk-abc***（共 51 字符）`。一份把所有 key 抄全的体检报告，本身就是泄露源。
 
@@ -283,27 +310,33 @@ git ls-remote https://github.com/owner/repo HEAD
 ## 目录结构
 
 ```
-ai-assistant-app/
-├── src/main/java/com/psycare/ai/
-│   ├── check/                         检测引擎
-│   │   ├── RepoUrl.java               地址解析 + SSRF 白名单
-│   │   ├── RepoFetchService.java      浅克隆 / 超时 / 并发限流 / 清理
-│   │   ├── ScanContext.java           文件清单 + 文本读取 + 二进制跳过
-│   │   ├── checker/                   四个检查器
-│   │   ├── ScoreCalculator.java       评分（可解释）
-│   │   ├── ScanOrchestrator.java      编排 + SSE 推送
-│   │   ├── ReportStore.java           JSON 落盘 + 内存索引
-│   │   └── ScanController.java        检测 / 报告 / 清空端点
-│   ├── service/
-│   │   ├── RepoAssistantPrompt.java   加载系统提示词 + 版本哈希
-│   │   ├── MockLlmAdapter.java        助手话术（三轮：确认 / 解读 / 建议）
-│   │   ├── ReplyEngine.java           SSE 协议编排（注入提示词）
-│   │   └── ConsultSessionService.java 会话仓储 + 三阶段状态机
-│   └── support/SseWriter.java         SSE 分帧（手写 flush，不用 SseEmitter）
-└── src/main/resources/
-    ├── application.yml
-    ├── prompts/repo-assistant-system.md  AI 小助手系统提示词（改完重启生效）
-    └── static/
-        ├── index.html                 前端（Vue 3 内联 + ECharts 本地托管）
-        └── vendor/echarts.min.js
+.
+├── pom.xml                              聚合父工程（<packaging>pom</packaging>，只列模块）
+├── Dockerfile                           两阶段镜像构建（Maven 打包 → JRE 运行）
+├── README.md / AI_USAGE.md / LICENSE
+└── ai-assistant-app/                    唯一的可运行模块
+    ├── pom.xml                          Spring Boot 3.3.5 + Java 17
+    └── src/main/
+        ├── java/com/psycare/ai/
+        │   ├── check/                   检测引擎
+        │   │   ├── RepoUrl.java         地址解析 + SSRF 白名单
+        │   │   ├── RepoFetchService.java 浅克隆 / 超时 / 并发限流 / 清理
+        │   │   ├── ScanContext.java     文件清单 + 文本读取 + 二进制跳过
+        │   │   ├── checker/             四个检查器
+        │   │   ├── ScoreCalculator.java 评分（可解释）
+        │   │   ├── ScanOrchestrator.java 编排 + SSE 推送
+        │   │   ├── ReportStore.java     JSON 落盘 + 内存索引
+        │   │   └── ScanController.java  检测 / 报告 / 清空端点
+        │   ├── service/
+        │   │   ├── RepoAssistantPrompt.java  加载系统提示词 + 版本哈希
+        │   │   ├── MockLlmAdapter.java  助手话术（三轮：确认 / 解读 / 建议）
+        │   │   ├── ReplyEngine.java     SSE 协议编排（注入提示词）
+        │   │   └── ConsultSessionService.java  会话仓储 + 三阶段状态机
+        │   └── support/SseWriter.java   SSE 分帧（手写 flush，不用 SseEmitter）
+        └── resources/
+            ├── application.yml
+            ├── prompts/repo-assistant-system.md  AI 小助手系统提示词（改完重启生效）
+            └── static/
+                ├── index.html           前端（Vue 3 内联 + ECharts 本地托管）
+                └── vendor/echarts.min.js
 ```

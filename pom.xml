@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!--
+      聚合 POM：根目录的「依赖清单 + 构建入口」。
+
+      它只做一件事 —— 把子模块列出来，让在仓库根执行 `mvn` 能找到全部模块。
+      刻意**不**声明 <dependencyManagement>、也不让子模块把它当 parent：
+      子模块的 parent 是 spring-boot-starter-parent，搬迁/对比时不必跟着改；
+      这里一旦插进去，版本仲裁就会从 Spring Boot 挪到本项目，反而更难维护。
+
+      日常开发仍可直接在子目录里跑 `mvn spring-boot:run`（见 README）；
+      在根目录则用 `mvn -pl ai-assistant-app spring-boot:run`。
+    -->
+    <groupId>com.repocheck</groupId>
+    <artifactId>repo-check-parent</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+
+    <name>repo-check</name>
+    <description>Git 仓库接入体检工具 · 父工程</description>
+
+    <properties>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+        <maven.compiler.release>17</maven.compiler.release>
+    </properties>
+
+    <modules>
+        <module>ai-assistant-app</module>
+    </modules>
+</project>

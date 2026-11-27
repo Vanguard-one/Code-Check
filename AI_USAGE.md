@@ -173,6 +173,67 @@ for (Finding f : findings) {
 
 ---
 
+### 记录 4：安全扫描器把自己的规则文本判成「真私钥」，自测 0 分
+
+这一条是**工具扫自己**扫出来的，也是最值得记录的一条 —— 它同时暴露了检测规则的判据错误，和「我没做自测」这个流程缺口。
+
+**AI 生成的代码**
+
+```java
+private static final Pattern[] KEY_PATTERNS = {
+        Pattern.compile("\\bsk-[A-Za-z0-9_-]{20,}\\b"),
+        // ...
+        Pattern.compile("-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"),
+};
+```
+
+**错在哪**
+
+这条规则只证明「文本里出现过这几个词」，证明不了「这里有一份私钥」。于是它命中了三类完全正常的内容：
+
+1. 安全工具自己的规则表 —— 就是上面这行源码本身；
+2. 脱敏函数里的返回值常量 `return "-----BEGIN PRIVATE KEY-----";`；
+3. 文档里讲解格式的示例行。
+
+而私钥命中是**一票否决**（`ScoreCalculator` 里 `SEC-KEY-*` → 总分直接 0）。把这个仓库的 GitHub 地址输进自己的工具，结果是 **0 分 / D 级**。
+
+**怎么发现的**
+
+不是靠读代码，是靠**用工具测自己**。这一步本该在写完检测器时立刻做 —— 「规则能不能通过自身的体检」是安全类工具最基本的一致性检查，我当时跳过了。
+
+**修法**
+
+把私钥改成「成块判定」：`BEGIN` 之后必须存在 `END`，且中间至少有一行 ≥32 字符的 base64。
+
+```java
+Matcher begin = PK_BEGIN.matcher(text);
+if (!begin.find()) return 0;
+Matcher end = PK_END.matcher(text);
+if (!end.find(begin.end())) return 0;          // 没有 END → 是说明文字
+// 中间还得有像样的 base64 正文
+for (String line : text.substring(begin.end(), end.start()).split("\n")) {
+    String t = line.trim();
+    if (t.length() >= PK_BODY_MIN && BASE64_BODY.matcher(t).matches()) return 行号;
+}
+return 0;
+```
+
+真实私钥的结构本来就是这样，所以**召回没有损失**。用一个临时目录写了三个文件验证：
+
+| 文件 | 内容 | 期望 | 实测 |
+|---|---|---|---|
+| `rule-text.txt` | 单行 `-----BEGIN PRIVATE KEY-----` 加中文说明 | 不报 | 不报 ✅ |
+| `only-begin.env` | 只有 BEGIN，没有正文和 END | 不报 | 不报 ✅ |
+| `leaked.pem` | BEGIN + 两行 base64 + END | 报警 | `SEC-KEY-01` ✅ |
+
+修完再扫自己：**0 finding / 100 分 / A 级**（修之前是 1 finding / 0 分 / D 级）。
+
+**教训**：安全规则不能只匹配「特征词出现过」，要匹配「这个东西的结构成立」。单行字面量在源码、文档、测试夹具里随处可见，而真凭据一定是完整结构。判断结构比判断关键词贵一点点，但它是唯一不会自伤的写法。
+
+**顺带修掉的同类问题**：硬编码路径规则把 `Dockerfile` 里的 `/var/lib/apt/lists` 报成 MEDIUM。判据同样是错的 —— 「绝对路径」不等于「硬编码路径」，要报的是绑定了某台机器或某个用户的路径。现在豁免 `/var/lib/apt`、`/usr/local/bin` 这类跨 Linux 含义固定的系统目录，`/opt` 与 `/srv` 保持报警（那里按惯例就是放项目的地方）。
+
+---
+
 ## 四、AI 用对了的地方（同样是人工判断的结果）
 
 以下决策是人工定的，AI 只执行，列出来是为了说明「不是所有东西都能交给 AI」：

@@ -55,8 +55,26 @@ public class HardcodedPathChecker implements Checker {
             Pattern.compile("/(?:Users|home)/[A-Za-z0-9._-]{1,32}/"),
             // file:// 本地文件 URL
             Pattern.compile("file:/{2,3}[A-Za-z]?[\\\\/]"),
-            // 常见服务器部署绝对路径
-            Pattern.compile("/(?:var|opt|srv|usr/local)/[A-Za-z0-9._-]+/"),
+            // 常见服务器部署绝对路径。贪婪吃到整段路径，否则只能看到 /var/lib/
+            // 这样的前缀，没法判断它属于 /var/lib/apt 还是 /var/lib/mysql。
+            Pattern.compile("/(?:var|opt|srv|usr/local)/[A-Za-z0-9._/-]*"),
+    };
+
+    /**
+     * 系统约定目录：在任何一台 Linux 上含义都相同，<b>不属于硬编码</b>。
+     *
+     * <p>「绝对路径」不等于「硬编码路径」。真正要报的是<b>绑定了某台机器或某个用户</b>
+     * 的路径：{@code C:\Users\张三\}、{@code /home/deploy/app}、{@code D:/WorkBuddy/...}。
+     * 而 {@code /var/lib/apt/lists}、{@code /usr/local/bin} 这类是平台约定，
+     * 写进 Dockerfile 或脚本里是标准做法 —— 把它们标成风险，只会让报告失去可信度。
+     *
+     * <p>{@code /opt}、{@code /srv} 刻意<b>不</b>在豁免名单里：这两个目录按惯例就是
+     * 「放本项目的地方」，出现具体子目录名通常意味着部署路径被写死了。
+     */
+    private static final String[] SYSTEM_PREFIXES = {
+            "/var/lib/apt", "/var/lib/dpkg", "/var/cache", "/var/log", "/var/run", "/var/tmp",
+            "/usr/local/bin", "/usr/local/lib", "/usr/local/share", "/usr/local/include",
+            "/usr/bin", "/usr/lib",
     };
 
     private static final int PER_FILE_LIMIT = 3;
@@ -140,12 +158,26 @@ public class HardcodedPathChecker implements Checker {
     private static String firstMatch(String line) {
         for (Pattern p : PATTERNS) {
             Matcher m = p.matcher(line);
-            if (m.find()) {
+            // 用 while 而不是 if：同一行可能先命中一个系统目录（跳过），再命中真路径
+            while (m.find()) {
                 String hit = m.group().trim();
+                if (isSystemDir(hit)) {
+                    continue;
+                }
                 return hit.length() > 40 ? hit.substring(0, 40) + "…" : hit;
             }
         }
         return null;
+    }
+
+    /** 命中片段是否落在系统约定目录里 —— 是则不算硬编码。 */
+    private static boolean isSystemDir(String hit) {
+        for (String p : SYSTEM_PREFIXES) {
+            if (hit.startsWith(p)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Severity severityOf(String ext) {

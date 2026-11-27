@@ -7257,11 +7257,28 @@ const OrbNoise = {
       const reportListState = ref('idle');
       const reportDetail = ref(null);
 
-      /** 图表容器与实例。实例缓存住，切视图回来时复用，避免反复 init 泄漏。 */
+      /**
+       * 图表容器与实例。
+       *
+       * <p>实例**刻意不跨视图缓存**。结果块是 `v-if`，切走时那两个 `.chart-box`
+       * 节点会被 Vue 直接销毁；此时若还把实例留在变量里，它绑的就是一个已脱离
+       * 文档的 canvas —— 既画不出来（这就是「切回来图没了」的成因），
+       * 也无法被 GC（echarts 内部注册表 + 这里的变量双向持有）。
+       *
+       * <p>所以判据只有一个：**容器节点在不在**。容器在就 init、容器没了就 dispose，
+       * 由下面 `watch([radarRef, barRef])` 严格配对，任何一侧都不单独决定。
+       */
       const radarRef = ref(null);
       const barRef = ref(null);
       let radarChart = null;
       let barChart = null;
+      /**
+       * 盯容器的尺寸变化：窄屏把 `.chart-row` 从两列改成单列、右栏抽屉展开、
+       * 窗口缩放，都会改宽度但不一定触发 `window.resize`。
+       */
+      let chartObserver = null;
+      /** resize 合并到每帧一次：拖窗口时每像素都 resize 会明显掉帧 */
+      let chartRaf = 0;
 
       const CAT_LABELS = {
           DOC: '文档', DEPS: '依赖', WINDOWS: 'Windows 脚本',
@@ -7442,6 +7459,67 @@ const OrbNoise = {
           }
       }
 
+      /**
+       * 取容器对应的实例：有就复用，没有才 init。
+       *
+       * <p>判据必须是 `echarts.getInstanceByDom(el)`，不能是「外部变量非空」。
+       * 变量里那个实例可能绑在上一轮已被销毁的节点上：这时 `setOption` 会安静地
+       * 写进一个没人看得见的 canvas —— 不报错、不生效，正是本 bug 的表象。
+       *
+       * @param el 当前模板 ref 指向的容器（切视图后是**新**节点）
+       */
+      function chartOn(el) {
+          if (!el || !window.echarts) return null;
+          return echarts.getInstanceByDom(el) || echarts.init(el);
+      }
+
+      /** 释放两个实例。容器已被 `v-if` 销毁时调用，之后变量必须置空。 */
+      function disposeCharts() {
+          [radarChart, barChart].forEach((c) => {
+              try {
+                  c?.dispose();
+              } catch (e) {
+                  /* 已经 dispose 过（比如重复挂载）—— 这里不该让清理流程抛错 */
+              }
+          });
+          radarChart = null;
+          barChart = null;
+      }
+
+      /**
+       * 合并本帧的 resize 请求。
+       *
+       * <p>`chart.resize()` 内含一次布局读取 + 全量重绘，拖窗口时每像素调一次会掉帧；
+       * 攒到一帧只做一次，代价是极端情况下慢半帧，肉眼不可见。
+       */
+      function scheduleChartResize() {
+          if (chartRaf)
+              return;
+          chartRaf = requestAnimationFrame(() => {
+              chartRaf = 0;
+              radarChart?.resize();
+              barChart?.resize();
+          });
+      }
+
+      /**
+       * 容器就位后的渲染入口。
+       *
+       * <p>`clientWidth === 0` 说明节点刚插入、布局还没算完（`v-if` 切回来那一帧
+       * 就是这个状态）。此时 init 出来是一张 0×0 的图，虽然 ResizeObserver 随后会
+       * 补一次 resize，但先等一帧能省掉那次「空白 → 有图」的闪动。
+       */
+      function mountCharts() {
+          const el = radarRef.value || barRef.value;
+          if (!el)
+              return;
+          if (el.clientWidth === 0) {
+              requestAnimationFrame(() => renderCharts());
+              return;
+          }
+          renderCharts();
+      }
+
       /** 渲染两张图：四维雷达 + 严重度分布。数据全部来自后端，前端不做任何推算。 */
       function renderCharts() {
           if (!window.echarts || !scan.result || !scan.result.breakdown) return;
@@ -7449,7 +7527,7 @@ const OrbNoise = {
           const dims = dimBars(b);
 
           if (radarRef.value) {
-              radarChart = echarts.getInstanceByDom(radarRef.value) || echarts.init(radarRef.value);
+              radarChart = chartOn(radarRef.value);
               radarChart.setOption({
                   radar: {
                       indicator: dims.map((d) => ({ name: d.label, max: 25 })),
@@ -7471,7 +7549,7 @@ const OrbNoise = {
           }
 
           if (barRef.value) {
-              barChart = echarts.getInstanceByDom(barRef.value) || echarts.init(barRef.value);
+              barChart = chartOn(barRef.value);
               const c = scan.result.counts || { HIGH: 0, MEDIUM: 0, LOW: 0 };
               barChart.setOption({
                   grid: { left: 42, right: 20, top: 28, bottom: 30 },
@@ -7501,7 +7579,53 @@ const OrbNoise = {
                   }],
               }, true);
           }
+
+          // 刚 init 的实例按「init 那一刻的容器尺寸」建画布；插入布局后宽度可能又变了
+          // （grid 从两列变单列、侧栏收起），补一次校准，图才不会糊或留白边。
+          scheduleChartResize();
       }
+
+      /**
+       * 图表容器随 `v-if` 出现 / 消失，实例必须跟它同生同灭。
+       *
+       * <h3>为什么盯 ref 而不是盯 activeNav</h3>
+       * 容器的存亡条件不止导航一个：结果块的外层条件是
+       * `scan.result && !scan.running`，重新检测期间它也会被卸掉。盯导航会在那种
+       * 场景漏掉清理；盯 ref 等价于盯「DOM 到底在不在」，没有遗漏。
+       *
+       * <h3>为什么两个 ref 合成一个数组源</h3>
+       * 它们同属一个 `v-if` 块，分两个 watcher 会在同一次 patch 里各回调一次 ——
+       * 等于每轮渲染多跑一遍 init 判定。合成数组源，Vue 在同一个 flush 里只回调一次。
+       *
+       * <h3>flush: 'post'</h3>
+       * 必须等这轮 DOM 更新落盘再读 ref，否则拿到的还是旧节点（或 null）。
+       */
+      watch([radarRef, barRef], ([r, b]) => {
+          chartObserver?.disconnect();
+          chartObserver = null;
+          // 两个容器都没了 → 视图已卸载：先释放实例，再让变量归零
+          if (!r && !b) {
+              disposeCharts();
+              return;
+          }
+          if (typeof ResizeObserver !== 'undefined') {
+              chartObserver = new ResizeObserver(() => scheduleChartResize());
+              [r, b].filter(Boolean).forEach((el) => chartObserver.observe(el));
+          }
+          // 切回视图时 `scan.result` 还在，重画即可 —— 数据没有丢，丢的只是画布
+          nextTick(() => mountCharts());
+      }, { flush: 'post' });
+
+      onBeforeUnmount(() => {
+          window.removeEventListener('resize', scheduleChartResize);
+          chartObserver?.disconnect();
+          chartObserver = null;
+          if (chartRaf) {
+              cancelAnimationFrame(chartRaf);
+              chartRaf = 0;
+          }
+          disposeCharts();
+      });
 
       /** 打开「检测报告」：切视图 + 每次进来都刷新列表（刚测完要能立刻看到）。 */
       function openReportList() {
@@ -7943,9 +8067,9 @@ const OrbNoise = {
        * 两处各写一遍，将来加字段必然漏掉一边 —— 而漏掉的表现是「清空后还残留上一次的
        * commit / 分支」，不报错，只能靠肉眼发现。
        *
-       * <p>图表实例不在这里 dispose：视图一 `v-if` 卸载，容器就没了，
-       * `setOption` 会作用在已脱离文档的节点上（无害但无意义）。回到检测视图时
-       * `renderCharts` 会重新 init。
+       * <p>图表实例不在这里 dispose —— 它跟着容器走。`scan.result = null` 会让结果块
+       * 被 `v-if` 卸载，容器 ref 变 null，`watch([radarRef, barRef])` 随即回收实例；
+       * 在这里再删一次反而会和 watcher 抢同一件事（谁先谁后取决于 flush 时机）。
        */
       function resetScanState() {
           scan.running = false;
@@ -8043,6 +8167,15 @@ const OrbNoise = {
            * 用户看到「最后一条消息被输入框压住」的窗口就越短。
            * （`ResizeObserver` 在 observe 时会立刻回调一次，所以不用额外先量一遍。）
            */
+          /*
+           * 图表跟着窗口一起缩放。
+           *
+           * <p>容器自己的尺寸变化由 `chartObserver` 管（窄屏断点、侧栏抽屉都在那），
+           * 这条只负责「窗口本身变了但容器还没来得及重排」的那一帧 ——
+           * 两者都留着，是因为漏掉任何一侧都会在某个断点上出现「图比容器小一圈」。
+           * 回调里做了 rAF 合并，不需要再加 debounce。
+           */
+          window.addEventListener('resize', scheduleChartResize);
           if (footRef.value && typeof ResizeObserver !== 'undefined') {
               footObserver = new ResizeObserver(() => syncFootHeight());
               footObserver.observe(footRef.value);

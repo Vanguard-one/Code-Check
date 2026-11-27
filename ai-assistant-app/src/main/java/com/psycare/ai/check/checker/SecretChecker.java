@@ -27,6 +27,11 @@ import java.util.regex.Pattern;
  *   <li>{@code SEC-TOK-*} —— Bearer 令牌</li>
  *   <li>{@code SEC-*} 其余 —— 硬编码口令等</li>
  * </ul>
+ *
+ * <p><b>私钥必须成块才算泄露</b>，判定逻辑见 {@link #detectPrivateKeyLine(String)}。
+ * 这一条不是可选的精度调优：只看单行 {@code -----BEGIN PRIVATE KEY-----} 时，
+ * 本工具扫描自己的源码会命中 {@code SecretChecker} 里的规则字符串，
+ * 把自己判成一票否决、总分 0。规则必须能通过自身的体检。
  */
 @Component
 public class SecretChecker implements Checker {
@@ -38,11 +43,28 @@ public class SecretChecker implements Checker {
             Pattern.compile("\\bAKID[A-Za-z0-9]{13,}\\b"),
             Pattern.compile("\\bghp_[A-Za-z0-9]{36}\\b"),
             Pattern.compile("\\bgithub_pat_[A-Za-z0-9_]{22,}\\b"),
-            Pattern.compile("-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----"),
             Pattern.compile("\\bxox[baprs]-[A-Za-z0-9-]{10,}\\b"),
             Pattern.compile("\\bAIza[0-9A-Za-z_-]{35}\\b"),
             Pattern.compile("\\bLTAI[A-Za-z0-9]{12,}\\b"),
     };
+
+    /**
+     * 私钥块的首尾标记。
+     *
+     * <p>刻意不写成一个「BEGIN…PRIVATE KEY-----」的整行正则 —— 那样只能证明
+     * 「文本里出现过这四个词」，证明不了「这里有一份私钥」。真实的私钥一定是
+     * BEGIN 行 + 若干行 base64 + END 行，缺一不可。
+     */
+    private static final Pattern PK_BEGIN = Pattern.compile(
+            "-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----");
+    private static final Pattern PK_END = Pattern.compile(
+            "-----END (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----");
+
+    /** base64 正文的最小行长：真实私钥每行 64/76 字符，32 是足够安全的门槛。 */
+    private static final int PK_BODY_MIN = 32;
+
+    /** 私钥正文只可能是 base64 字符集（含换行外的等号填充）。 */
+    private static final Pattern BASE64_BODY = Pattern.compile("[A-Za-z0-9+/=]+");
 
     private static final Pattern BEARER = Pattern.compile("Bearer\\s+[A-Za-z0-9\\-._~+/]{20,}");
 
@@ -85,8 +107,27 @@ public class SecretChecker implements Checker {
             if (text == null || text.isEmpty()) {
                 continue;
             }
-            String[] lines = text.split("\n", -1);
             int perFile = 0;
+
+            /*
+             * 私钥先走独立的「成块」判定，放在按行循环之前：
+             * 一个文件里同时有私钥和别的问题时，私钥才是最该被看到的那条。
+             */
+            int pkLine = detectPrivateKeyLine(text);
+            if (pkLine > 0) {
+                out.add(new Finding(
+                        "SEC-KEY-" + String.format("%02d", ++total),
+                        CheckCategory.SECRET,
+                        Severity.HIGH,
+                        rel(file),
+                        pkLine,
+                        "-----BEGIN PRIVATE KEY-----",
+                        "文件中存在完整的私钥块",
+                        "立即作废该密钥对，从代码与提交历史中彻底清除（git filter-repo），改用密钥管理服务"));
+                perFile++;
+            }
+
+            String[] lines = text.split("\n", -1);
 
             for (int i = 0; i < lines.length && perFile < PER_FILE_LIMIT; i++) {
                 String line = lines[i];
@@ -100,7 +141,7 @@ public class SecretChecker implements Checker {
                             rel(file),
                             i + 1,
                             mask(hit),
-                            fatal ? "文件中存在疑似真实密钥或私钥" : "文件中存在硬编码的 Bearer 令牌",
+                            fatal ? "文件中存在疑似真实密钥" : "文件中存在硬编码的 Bearer 令牌",
                             "立即从代码中移除并作废该凭据，改用环境变量注入；已提交过则必须轮换"
                     ));
                     perFile++;
@@ -145,6 +186,57 @@ public class SecretChecker implements Checker {
         }
     }
 
+    /**
+     * 找「完整的私钥块」，返回其起始行号（1-based）；没有则返回 0。
+     *
+     * <h3>为什么不能只看 BEGIN 那一行</h3>
+     * 单行出现 {@code -----BEGIN PRIVATE KEY-----} 的场合，绝大多数<b>不是</b>泄露：
+     * 安全规则的正则文本、文档里的格式说明、测试夹具，以及扫描器<b>自己的源码</b>。
+     * 早期版本只匹配这一行，结果是本工具扫描自身仓库时命中了
+     * {@code SecretChecker} 里的规则字符串，把自己判成一票否决、总分 0 ——
+     * 一份不能通过自身体检的规则表，没有资格给别人打分。
+     *
+     * <h3>为什么成块判定反而更准</h3>
+     * 真实私钥的结构是固定的：BEGIN 行 → 若干行 base64 → END 行。
+     * 要求「END 存在，且中间至少有一行 ≥32 字符的 base64」，对真泄露的召回没有损失，
+     * 同时消掉全部单行字面量误报。这比维护一张「哪些文件不算」的白名单更可靠 ——
+     * 白名单永远追不上新出现的文档和示例。
+     *
+     * @param text 整个文件内容
+     * @return 私钥块首行行号；不成块则 0
+     */
+    private static int detectPrivateKeyLine(String text) {
+        Matcher begin = PK_BEGIN.matcher(text);
+        if (!begin.find()) {
+            return 0;
+        }
+        Matcher end = PK_END.matcher(text);
+        // 从 BEGIN 之后开始找 END：杂乱文本里可能出现孤立的 END，必须先有 BEGIN
+        if (!end.find(begin.end())) {
+            return 0;
+        }
+        String body = text.substring(begin.end(), end.start());
+        boolean hasBody = false;
+        for (String line : body.split("\n")) {
+            String t = line.trim();
+            if (t.length() >= PK_BODY_MIN && BASE64_BODY.matcher(t).matches()) {
+                hasBody = true;
+                break;
+            }
+        }
+        if (!hasBody) {
+            // 形如 "-----BEGIN PRIVATE KEY-----" 单独一行、后面没有密文 → 是说明文字
+            return 0;
+        }
+        int line = 1;
+        for (int i = 0; i < begin.start(); i++) {
+            if (text.charAt(i) == '\n') {
+                line++;
+            }
+        }
+        return line;
+    }
+
     private static String matchKey(String line) {
         for (Pattern p : KEY_PATTERNS) {
             Matcher m = p.matcher(line);
@@ -187,9 +279,6 @@ public class SecretChecker implements Checker {
             return "";
         }
         String s = raw.trim();
-        if (s.startsWith("-----BEGIN")) {
-            return "-----BEGIN PRIVATE KEY-----";
-        }
         if (s.startsWith("Bearer")) {
             return "Bearer ***";
         }

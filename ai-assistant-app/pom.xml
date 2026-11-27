@@ -15,8 +15,8 @@
     <groupId>com.psycare</groupId>
     <artifactId>ai-assistant-app</artifactId>
     <version>1.0.0</version>
-    <name>ai-assistant-app</name>
-    <description>AI 问诊小助手 · 前后端一体独立工程（零外部依赖的 Mock 后端）</description>
+    <name>repo-check</name>
+    <description>Git 仓库接入体检 · 检测引擎 + 同源前端（Spring Boot 单体，零外部依赖）</description>
 
     <properties>
         <java.version>17</java.version>
