@@ -1,17 +1,13 @@
 # ============================================================================
-# AI 问诊小助手 · 独立工程配置
+# Git 仓库接入体检 · 配置
 #
 # 访问地址：http://localhost:18989/api/
-#   - GET  /api/                        -> 前端页面（static/index.html，同源托管，无跨域）
-#   - POST /api/ai-consult/chat         -> SSE 流式对话
+#   - GET  /api/                    -> 前端页面（static/index.html，同源托管，无跨域）
+#   - POST /api/scan                -> 启动检测（SSE 流式推送进度与发现项）
+#   - GET  /api/report/{id}         -> 取完整报告
 #
-# context-path 刻意与 psycare-server 保持为 /api：前端 baseUrl 默认就是 /api，
-# 以后把页面指回原系统（baseUrl=http://localhost:18989/api）时一个字都不用改。
-# 若本机 18989 已被原系统占用，改这里的 server.port 即可（前端是相对路径，不受影响）。
-#
-# ⚠️ Mock 引擎的可调参数（token 间隔 / 首帧延迟 / 追问延迟 / 模型名）**不在此处写默认值**：
-#    默认值在 config/AiAssistantProperties.java 的 Java 字段里，需要覆盖时再加
-#    ai-assistant.mock.* 配置项。这样 application.yml 不会把可覆盖的开关"钉死"。
+# context-path 保持 /api：前端 baseUrl 默认就是相对路径 /api，无需任何跨域配置。
+# 若本机 18989 被占用，改 server.port 即可（前端用相对路径，不受影响）。
 # ============================================================================
 server:
   port: 18989
@@ -20,7 +16,22 @@ server:
 
 spring:
   application:
-    name: ai-assistant-app
+    name: repo-check-app
   jackson:
     date-format: yyyy-MM-dd HH:mm:ss
     time-zone: Asia/Shanghai
+
+# ---------------------------------------------------------------------------
+# 检测相关可调参数。默认值写在 Java 字段上，这里只在需要覆盖时打开。
+#
+# repo-check:
+#   fetch:
+#     timeout-seconds: 60          # git clone 超时
+#     max-repo-size-mb: 200        # 超过则拒绝，或改走浅克隆
+#     work-dir: ${java.io.tmpdir}  # 克隆落地目录
+#   ai:
+#     enabled: false               # 未配 key 时自动降级为纯规则检测
+#     base-url: https://api.deepseek.com
+#     model: deepseek-chat
+#     api-key: ${REPO_CHECK_AI_KEY:}
+# ---------------------------------------------------------------------------
