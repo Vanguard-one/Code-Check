@@ -2,9 +2,10 @@
 # Git 仓库接入体检 · 配置
 #
 # 访问地址：http://localhost:18989/api/
-#   - GET  /api/                    -> 前端页面（static/index.html，同源托管，无跨域）
-#   - POST /api/scan                -> 启动检测（SSE 流式推送进度与发现项）
-#   - GET  /api/report/{id}         -> 取完整报告
+#   - GET  /api/                    前端页面（static/index.html，同源托管，无跨域）
+#   - POST /api/scan                流式检测（SSE：meta / stage / finding / done / error）
+#   - GET  /api/reports             当前 owner 的历史报告摘要
+#   - GET  /api/reports/{id}        单份报告详情
 #
 # context-path 保持 /api：前端 baseUrl 默认就是相对路径 /api，无需任何跨域配置。
 # 若本机 18989 被占用，改 server.port 即可（前端用相对路径，不受影响）。
@@ -22,16 +23,15 @@ spring:
     time-zone: Asia/Shanghai
 
 # ---------------------------------------------------------------------------
-# 检测相关可调参数。默认值写在 Java 字段上，这里只在需要覆盖时打开。
-#
-# repo-check:
-#   fetch:
-#     timeout-seconds: 60          # git clone 超时
-#     max-repo-size-mb: 200        # 超过则拒绝，或改走浅克隆
-#     work-dir: ${java.io.tmpdir}  # 克隆落地目录
-#   ai:
-#     enabled: false               # 未配 key 时自动降级为纯规则检测
-#     base-url: https://api.deepseek.com
-#     model: deepseek-chat
-#     api-key: ${REPO_CHECK_AI_KEY:}
+# 检测参数。默认值同时写在 Java 字段上（@Value 的缺省值），这里只做显式覆盖，
+# 便于部署时不用改代码。
 # ---------------------------------------------------------------------------
+repo-check:
+  fetch:
+    # 克隆落地目录。留空则用系统临时目录下的 repo-check/
+    work-dir: ./data/tmp
+    # 单次克隆超时，超时即判失败（大仓库在这里兜底）
+    timeout-seconds: 120
+  store:
+    # 报告 JSON 落盘目录，重启后从这里恢复历史
+    dir: ./data/reports

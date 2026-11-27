@@ -19,3 +19,6 @@ target/
 # OS
 Thumbs.db
 .DS_Store
+
+# 运行时数据：报告 JSON 与克隆临时目录，不进仓库
+data/
