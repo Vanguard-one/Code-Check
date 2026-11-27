@@ -1,0 +1,26 @@
+# ============================================================================
+# AI 问诊小助手 · 独立工程配置
+#
+# 访问地址：http://localhost:18989/api/
+#   - GET  /api/                        -> 前端页面（static/index.html，同源托管，无跨域）
+#   - POST /api/ai-consult/chat         -> SSE 流式对话
+#
+# context-path 刻意与 psycare-server 保持为 /api：前端 baseUrl 默认就是 /api，
+# 以后把页面指回原系统（baseUrl=http://localhost:18989/api）时一个字都不用改。
+# 若本机 18989 已被原系统占用，改这里的 server.port 即可（前端是相对路径，不受影响）。
+#
+# ⚠️ Mock 引擎的可调参数（token 间隔 / 首帧延迟 / 追问延迟 / 模型名）**不在此处写默认值**：
+#    默认值在 config/AiAssistantProperties.java 的 Java 字段里，需要覆盖时再加
+#    ai-assistant.mock.* 配置项。这样 application.yml 不会把可覆盖的开关"钉死"。
+# ============================================================================
+server:
+  port: 18989
+  servlet:
+    context-path: /api
+
+spring:
+  application:
+    name: ai-assistant-app
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: Asia/Shanghai

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- 与 psycare-server 保持同一套 Spring Boot / Java 版本，便于代码互相搬运 -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.3.5</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.psycare</groupId>
+    <artifactId>ai-assistant-app</artifactId>
+    <version>1.0.0</version>
+    <name>ai-assistant-app</name>
+    <description>AI 问诊小助手 · 前后端一体独立工程（零外部依赖的 Mock 后端）</description>
+
+    <properties>
+        <java.version>17</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
+    </properties>
+
+    <!--
+      只依赖 spring-boot-starter-web：
+      不需要 MySQL / Redis / Milvus / JWT / 任何大模型密钥，mvn spring-boot:run 即可跑通全部交互。
+      后续接真实 LLM 时，只需替换 service/MockLlmAdapter 的实现类（见 LlmAdapter 接口注释）。
+    -->
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-web</artifactId>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+            </plugin>
+        </plugins>
+    </build>
+</project>

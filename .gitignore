@@ -1,0 +1,21 @@
+# Java / Maven
+target/
+*.class
+*.jar
+*.war
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# 日志与临时文件
+*.log
+*.tmp
+
+# OS
+Thumbs.db
+.DS_Store
