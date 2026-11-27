@@ -8,8 +8,9 @@
 
 | 工具 | 用途 |
 |---|---|
-| WorkBuddy（AI Coding Agent） | 主力。方案设计、后端引擎编码、前端视图改造、文档生成 |
-| Chrome Headless | 截图验证三个视图的实际渲染（不依赖 AI 自述"应该没问题"） |
+| WorkBuddy（AI Coding Agent） | 主力。方案设计、后端引擎编码、前端视图改造、文档初稿 |
+| 本地 Chrome（截图核对） | 三个视图的真实渲染。AI 说「已适配」不算数，点开看到才算 |
+| Maven / curl / git | 编译、SSE 逐帧校验、工作区还原 —— 确定性工具，用来裁断 AI 的输出是否成立 |
 
 **AI 没有参与的部分**：技术选型判断（为什么不用数据库、为什么手写 SSE、为什么用规则引擎而不是 LLM 主检测）、检测规则的阈值取舍、误报控制策略。这些是人工决策，AI 只负责实现。
 
@@ -43,26 +44,29 @@ compile(templateSource, { onError: e => { throw e } })
 对真实仓库跑端到端，检查每一帧 SSE：
 
 ```bash
-curl -s -N -X POST http://localhost:19001/api/scan \
+curl -s -N -X POST http://localhost:18989/api/scan \
   -H "Content-Type: application/json" \
   -H "X-Owner-Id: smoke01" \
   -d '{"repoUrl":"https://github.com/octocat/Hello-World"}'
 ```
 
 验证点不只是"有没有返回"：
-- 七帧 `stage` 的顺序是否与前端进度条一致
+- 8 帧 `stage`（`FETCH → STRUCTURE → DOC → WINDOWS → PATH → SECRET → SCORE → AI`）的 `index` 是否连续、顺序是否与前端进度条一致
 - `done` 帧的 `score` / `grade` 与详情接口的 `breakdown` 是否自洽（四维之和 == 总分）
 - 报告文件是否真的落到 `data/reports/` 下
 - 换一个 `X-Owner-Id` 请求同一份报告，必须返回 404（归属隔离）
 
 ### 4. 渲染层
 
-无头浏览器截图，看图说话，不看 AI 的描述：
+跑起来看，不看 AI 的描述。三个视图各过一遍，各看各的重点：
 
-```bash
-chrome --headless=new --screenshot=shot.png --window-size=1440,1200 \
-  "http://localhost:19002/api/"
-```
+| 视图 | 看什么 |
+|---|---|
+| AI 检测（对话） | 发一个仓库地址，结果卡是否**原地**出现（不跳视图）；卡上的分数、Top3 与报告详情是否一致 |
+| 地址检测 | 进度条 8 步是否都点亮；雷达图与柱图有没有数据；**切走再切回**是否还是两张图 |
+| 检测报告 | 列表是否时间倒序；卡片上的 commit 短 sha 与扫描时间是否正确；点进去详情分数与列表一致 |
+
+图表是这里最容易翻车的地方：`v-if` 把容器卸载后，ECharts 实例仍持有旧 DOM，切视图回来就是一块空白。这种问题编译不报错、接口全 200，只有真的点两下才暴露。
 
 ---
 
@@ -119,7 +123,7 @@ commit {{ scan.result.commit ? scan.result.commit.slice(0, 7) : 'unknown' }}
 
 **怎么发现的**
 
-截图验证时肉眼看到「commit unknown」。如果是纯文本 review，`commit` 和 `commitSha` 长得很像，很容易滑过去。
+在页面上直接看到「commit unknown」。如果是纯文本 review，`commit` 和 `commitSha` 长得很像，很容易滑过去。
 
 **修法**
 
@@ -234,6 +238,40 @@ return 0;
 
 ---
 
+### 记录 5：AI 把「复用现有界面」做成了「重画界面」
+
+**当时的指令**
+
+「改成仓库体检工具，**前端复用原项目的骨架**（玻璃拟态导航、马赛克背景、对话布局），用不到的代码删掉。」
+
+**AI 做了什么**
+
+后端检测引擎是对的。前端不是 —— 它按「新功能需要新界面」的思路重画了一版：导航项、布局、配色全换，原有对话组件也被简化掉了。
+
+**错在哪**
+
+把「复用骨架、替换业务」理解成了「以实现需求为先，界面可以重来」。需求里那句「复用原项目代码结构」被当成了风格建议，而不是硬约束。
+
+这是 AI 协作里最常见的一类偏差：**它优先满足「做出一个能跑的东西」，而不是「在既有东西上做最小的改动」**。前者是它被训练的目标，后者需要它先理解「什么不能动」。
+
+**怎么发现的**
+
+用户打开页面，第一句话是「这不是我要的样子」。而我这边所有自测都是通过的 —— 接口通、页面不白屏、三个按钮都能点。问题是这些验证只回答「能不能用」，没有一条能回答「是不是原来那个东西」。**结构性约束没有可自动化的验收信号，只能靠人看。**
+
+**怎么修的**
+
+```bash
+git log --oneline    # 定位改造前的基线 8d38f87
+git -c core.autocrlf=false checkout 8d38f87 -- \
+  ai-assistant-app/src/main/resources/static/index.html
+```
+
+只还原前端，后端改造全部保留。`core.autocrlf=false` 不是可选项：Windows 上默认的换行符转换会让还原出来的文件整体变成「全文重写」，`git diff` 从此看不出真实改动，之后每次 review 都得重读那八千行。
+
+**教训**：凡是「在既有产物上改造」的任务，先跑一次 `git status` 记住干净状态，并在动手前把「哪些文件不许碰」写死。AI 对「复用」的默认理解是「参考它的风格」，不是「在它上面改」—— 这个歧义必须靠提示消除，等它自己领会不可靠。
+
+---
+
 ## 四、AI 用对了的地方（同样是人工判断的结果）
 
 以下决策是人工定的，AI 只执行，列出来是为了说明「不是所有东西都能交给 AI」：
@@ -256,13 +294,13 @@ return 0;
 | 步骤 | 命令 | 期望 |
 |---|---|---|
 | 编译 | `mvn -o compile` | exit 0 |
-| 启动 | `mvn spring-boot:run` | `Tomcat started on port 18989` |
+| 启动 | `cd ai-assistant-app && mvn spring-boot:run` | `Tomcat started on port 18989` |
 | 页面 | `curl -o /dev/null -w "%{http_code}" localhost:18989/api/` | 200 |
 | 检测 | `curl -N -X POST .../api/scan -d '{"repoUrl":"..."}'` | 依次输出 meta/stage×8/finding/done/ai |
 | 接入建议 | 同上，看 `event: ai` 帧 | `mode=RULE`（无 key）或 `mode=AI`（有 key），含 summary + 3-5 条 hints |
 | 落盘 | `ls data/reports/*/` | 有 `.json` 文件，且含 `aiReview` 字段 |
 | 隔离 | 换 `X-Owner-Id` 请求同一 id | 404 |
-| 渲染 | Chrome Headless 截图 | 三视图均非白屏，AI 小助手卡片与检测页建议块正常 |
+| 渲染 | 浏览器打开三个视图各点一遍并截图 | 均非白屏；AI 检测的结果卡、检测页建议块、雷达图都正常 |
 
 ### 接入建议的两条路径都验证过
 

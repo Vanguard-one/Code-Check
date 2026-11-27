@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.DosFileAttributeView;
 import java.time.Duration;
 import java.util.Comparator;
 import java.util.UUID;
@@ -380,6 +381,14 @@ public class RepoFetchService {
         }
     }
 
+    /**
+     * 删目录，尽量删干净。
+     *
+     * <p>Windows 上 git 打出来的 pack 文件（{@code objects/pack/*.idx/.pack/.rev}）
+     * 带 DOS 只读属性，直接 delete 会抛 {@code AccessDeniedException}。
+     * 早先的实现把它当「句柄未释放」忽略掉，结果每次检测都在磁盘上留一个约 600KB 的空壳
+     * ——文件删不掉，父目录就永远删不掉。所以第一次删失败时先清只读位再试一次。
+     */
     private static void deleteQuietly(Path dir) {
         if (dir == null || !Files.exists(dir)) {
             return;
@@ -388,12 +397,32 @@ public class RepoFetchService {
             s.sorted(Comparator.reverseOrder()).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);
-                } catch (IOException ignored) {
-                    // Windows 上偶尔有文件句柄未释放，删不掉就留给系统临时目录清理
+                } catch (IOException first) {
+                    if (clearReadOnly(p)) {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (IOException ignored) {
+                            log.debug("临时文件仍无法删除: {}", p);
+                        }
+                    }
                 }
             });
         } catch (IOException e) {
             log.warn("临时目录清理失败: {}", dir, e);
+        }
+    }
+
+    /** 清掉 DOS 只读属性。非 Windows 平台取不到该视图，返回 false 表示无能为力。 */
+    private static boolean clearReadOnly(Path p) {
+        DosFileAttributeView view = Files.getFileAttributeView(p, DosFileAttributeView.class);
+        if (view == null) {
+            return false;
+        }
+        try {
+            view.setReadOnly(false);
+            return true;
+        } catch (IOException e) {
+            return false;
         }
     }
 
