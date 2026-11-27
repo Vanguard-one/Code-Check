@@ -73,11 +73,21 @@ git config --global http.proxy http://127.0.0.1:7890
 
 | 按钮 | 做什么 | 输入方式 |
 |---|---|---|
-| **AI 小助手** | 对话式入口。在聊天框里直接粘 GitHub 地址，识别到地址就转检测；否则当普通提问 | 自然语言 |
-| **地址检测** | 纯检测入口。粘贴地址 → 回车 → 看进度和结果 | 仅仓库地址 |
-| **检测报告** | 历史记录列表，点进去看完整报告 | 无输入 |
+| **AI 小助手** | 对话式入口。在聊天框里直接粘 GitHub 地址，**原地出结果卡片**（分数 / 四维 / Top3 / 接入建议），不跳视图；否则当普通提问 | 自然语言 |
+| **地址检测** | 纯检测入口。粘贴地址 → 回车 → 看进度、图表和全量清单 | 仅仓库地址 |
+| **检测报告** | 历史记录列表，点进去看完整报告（含当时生成的接入建议） | 无输入 |
 
 **两个检测入口打的是同一个 `POST /api/scan`**，检测逻辑只有一份，差别仅在「URL 从哪来」和「结果怎么呈现」。
+
+同一个仓库在哪个入口测，结果都一样：
+
+| | AI 小助手 | 地址检测 |
+|---|---|---|
+| 呈现 | 对话流末尾一张摘要卡 | 完整结果页 |
+| 有什么 | 分数环、四维条、Top3 风险、接入建议、[查看完整报告] | 以上 + 雷达图 + 严重度柱图 + 全量清单 + 评分依据 |
+| 会不会跳视图 | 不会（`startScan({stay:true})`） | 本来就在这个视图 |
+
+卡片点「查看完整报告」跳到地址检测视图——那里有图表和全量清单，卡片是摘要不是替代品。
 
 输入框是共用的：`<footer class="chat-input">` 的显示条件从 `activeNav === 'chat'` 放宽到 `chat || detect`，placeholder、快捷键提示、发送行为按当前视图分支。
 
@@ -207,6 +217,69 @@ ai-assistant-app/src/main/resources/prompts/repo-assistant-system.md
 
 ---
 
+## 接入建议（AI 增强）
+
+**分数来自规则，建议来自模型。这条界线不模糊。**
+
+同一份代码必须每次都得同一个分，否则这个工具没有任何说服力——所以分只由四类确定性规则算。AI 在规则结论**之上**只做两件事：把「哪几项最要命」讲成人话，以及排出改造顺序。
+
+### 怎么启用
+
+密钥只从环境变量读，不写进配置文件：
+
+```bash
+# Windows PowerShell
+$env:REPO_CHECK_AI_KEY="sk-..."
+
+# Linux / macOS
+export REPO_CHECK_AI_KEY="sk-..."
+```
+
+换供应商只改两个环境变量，代码不动：
+
+| 供应商 | `REPO_CHECK_AI_BASE_URL` | `REPO_CHECK_AI_MODEL` |
+|---|---|---|
+| DeepSeek（默认） | `https://api.deepseek.com/v1` | `deepseek-chat` |
+| 通义（兼容模式） | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` |
+| 智谱 | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` |
+
+用的是 OpenAI 兼容协议 + JDK 自带 `HttpClient`，**没有引入任何 SDK 依赖**。
+
+### 不配 key 也能跑
+
+四种情况都会自动降级为规则版，报告照出、不报错：
+
+| 情况 | 表现 |
+|---|---|
+| 没配 key | `mode=RULE`，`fallbackReason="未配置模型密钥"` |
+| 调用超时（默认 20s） | `mode=RULE`，原因写 `AI_TIMEOUT` |
+| 上游非 2xx | `mode=RULE`，日志只记状态码与前 160 字 |
+| 模型返回的不是合法 JSON | `mode=RULE` |
+
+界面上的来源标签会明确区分 `AI · deepseek-chat` 与 `规则生成`——两者的可信度和可复现性不同，混在一起显示等于暗示「规则也是 AI 判断的」。
+
+### 只送摘要，不送源码
+
+发给模型的全部内容就是这些（实测约 150 token）：
+
+```json
+{"repo":"https://github.com/octocat/Hello-World","commit":"7fd1a60","score":67,"grade":"C",
+ "fatal":false,"dimensions":{"deps":5,"security":25,"portability":25,"doc":12},
+ "counts":{"HIGH":1,"MEDIUM":3,"LOW":0},
+ "topFindings":[{"id":"DEP-01","sev":"HIGH","file":"/","msg":"根目录没有找到任何依赖清单"}]}
+```
+
+两个理由：一是成本，2K token 的摘要足够判断优先级，全量源码要几十万 token；二是合规——被检测的是别人的代码，把它整包发给第三方模型，本身就是这个工具要帮人避免的风险。
+
+### 结论档以分数为准
+
+模型也会被要求给出 `verdict`，但**以分数档为准强制校正**。实测中让假模型返回 `ADOPT`（分数 67 应为 `REFACTOR`），最终报告仍是 `REFACTOR`。
+
+这不是不信任模型，而是防一种危险输出：分数 62、有高危密钥，模型却说「可以直接接入」。verdict 是给人看的一句话结论，它必须和分数自洽，否则报告内部就自相矛盾，接入方会挑对自己有利的那半边信。
+
+---
+
 ## 接口
 
 | 方法 | 路径 | 说明 |
@@ -224,13 +297,16 @@ ai-assistant-app/src/main/resources/prompts/repo-assistant-system.md
 
 ```
 event: meta      {"scanId":"rc-...","repo":"https://github.com/...","repoName":"owner/repo"}
-event: stage     {"stage":"SECRET","index":6,"total":7,"message":"正在扫描密钥与敏感信息"}
+event: stage     {"stage":"SECRET","index":6,"total":8,"message":"正在扫描密钥与敏感信息"}
 event: finding   {"id":"SEC-KEY-01","severity":"HIGH","file":"conf.py","line":42,...}
 event: done      {"reportId":"rc-...","score":72,"grade":"B","counts":{"HIGH":2,"MEDIUM":1,"LOW":0}}
+event: ai        {"mode":"AI","model":"deepseek-chat","verdict":"MINOR","verdictLabel":"小修即可接入","summary":"...","hints":["..."]}
 event: error     {"code":"FETCH_FAILED","message":"仓库不存在或不是公开仓库"}
 ```
 
-阶段顺序（前端进度条同序，改一端必须同步）：`FETCH → STRUCTURE → DOC → WINDOWS → PATH → SECRET → SCORE`
+阶段顺序（前端进度条同序，改一端必须同步）：`FETCH → STRUCTURE → DOC → WINDOWS → PATH → SECRET → SCORE → AI`
+
+**`ai` 排在 `done` 之后**，这是刻意的：分数和风险清单到 `done` 就已经推完并落盘，前端立刻可读；建议是附加信息，晚几秒到达不影响判断。把它放在 `done` 之前，整屏会卡在「检测中」等模型返回，体验差得多。
 
 ---
 
@@ -324,10 +400,13 @@ git ls-remote https://github.com/owner/repo HEAD
         │   │   ├── ScanContext.java     文件清单 + 文本读取 + 二进制跳过
         │   │   ├── checker/             四个检查器
         │   │   ├── ScoreCalculator.java 评分（可解释）
+        │   │   ├── AiReview.java        建议模型（mode / verdict / hints）
+        │   │   ├── AiReviewService.java 调模型出建议，失败降级为规则版
         │   │   ├── ScanOrchestrator.java 编排 + SSE 推送
         │   │   ├── ReportStore.java     JSON 落盘 + 内存索引
         │   │   └── ScanController.java  检测 / 报告 / 清空端点
         │   ├── service/
+        │   │   ├── LlmClient.java       OpenAI 兼容客户端（JDK HttpClient，零 SDK）
         │   │   ├── RepoAssistantPrompt.java  加载系统提示词 + 版本哈希
         │   │   ├── MockLlmAdapter.java  助手话术（三轮：确认 / 解读 / 建议）
         │   │   ├── ReplyEngine.java     SSE 协议编排（注入提示词）

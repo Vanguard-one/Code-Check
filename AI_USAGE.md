@@ -241,10 +241,13 @@ return 0;
 | 决策 | 为什么不让 AI 定 |
 |---|---|
 | **规则引擎做检测，AI 只写建议** | 检测结果必须可复现、可解释、可回归测试。让 LLM 判"这段代码有没有风险"，同一份代码两次跑可能两个结论，报告就失去可信度 |
+| **结论档（verdict）以分数为准，模型无权改判** | 模型会给出「可以直接接入」而分数只有 62、且存在高危密钥的情况。这一句话一旦发出去，接入方会挑对自己有利的半边信。实测用一个假模型故意返回 `ADOPT`，报告仍落在 `REFACTOR` |
+| **只送摘要，不送源码** | 被检测的是别人的代码，整包发给第三方模型，本身就是这个工具要帮人避免的那类风险。实测请求体约 150 token |
 | **ECharts 的数据必须来自规则引擎** | AI 生成图表配置会给不存在的字段、编造数据点。图上的数字必须和报告数字同源，AI 只能写文案 |
 | **密钥片段必须脱敏** | AI 初版是把命中的完整字符串放进 `snippet`。这份报告给谁看就等于把 key 给谁，必须只留前 6 位 |
 | **`git clone` 用参数数组而非拼命令** | SSRF / 命令注入是安全问题，不能指望 AI"顺手注意" |
 | **历史报告落文件而非内存** | 内存 Map 实现最快，但重启丢数据。这是交付标准问题，不是技术问题 |
+| **AI 建议放在 `done` 之后推送** | 放前面会让整屏卡在「检测中」等模型返回。分数先到、建议后到，两条时间线分开 |
 
 ---
 
@@ -255,7 +258,17 @@ return 0;
 | 编译 | `mvn -o compile` | exit 0 |
 | 启动 | `mvn spring-boot:run` | `Tomcat started on port 18989` |
 | 页面 | `curl -o /dev/null -w "%{http_code}" localhost:18989/api/` | 200 |
-| 检测 | `curl -N -X POST .../api/scan -d '{"repoUrl":"..."}'` | 依次输出 meta/stage×7/finding/done |
-| 落盘 | `ls data/reports/*/` | 有 `.json` 文件 |
+| 检测 | `curl -N -X POST .../api/scan -d '{"repoUrl":"..."}'` | 依次输出 meta/stage×8/finding/done/ai |
+| 接入建议 | 同上，看 `event: ai` 帧 | `mode=RULE`（无 key）或 `mode=AI`（有 key），含 summary + 3-5 条 hints |
+| 落盘 | `ls data/reports/*/` | 有 `.json` 文件，且含 `aiReview` 字段 |
 | 隔离 | 换 `X-Owner-Id` 请求同一 id | 404 |
-| 渲染 | Chrome Headless 截图 | 三视图均非白屏 |
+| 渲染 | Chrome Headless 截图 | 三视图均非白屏，AI 小助手卡片与检测页建议块正常 |
+
+### 接入建议的两条路径都验证过
+
+| 场景 | 做法 | 结果 |
+|---|---|---|
+| 无 key | 正常启动，跑一次检测 | `mode=RULE`，`fallbackReason="未配置模型密钥"`，仍产出 3 条具体建议 |
+| 有 key（本地假 OpenAI 服务） | 起一个返回固定 JSON 的 HTTP 服务，把 `ai.base-url` 指过去 | `mode=AI`，代码围栏被正确剥离，**模型给的 `ADOPT` 被强制校正为分数档 `REFACTOR`** |
+
+第二条是拿假模型测的，不是拿真 key：要验证的是「请求构造 + 响应解析 + 结论校正」这三段逻辑，而不是模型答得好不好。换成真 key 时这三段不变。

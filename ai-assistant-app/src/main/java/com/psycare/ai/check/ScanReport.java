@@ -22,7 +22,15 @@ public class ScanReport {
     private String grade;
     private ScoreBreakdown breakdown;
     private List<Finding> findings = new ArrayList<>();
+    /**
+     * 一句话结论（{@link AiReview#getSummary()} 的副本）。
+     *
+     * <p>冗余存一份是为了让「历史报告列表」不用反序列化整个 aiReview 就能显示摘要 ——
+     * 列表页一次要渲染十几条，省下的解析量比多存一个字段更划算。
+     */
     private String aiSummary;
+    /** 接入建议全文。{@code null} 表示这份报告生成时 AI 环节被跳过（旧报告）。 */
+    private AiReview aiReview;
     private String status;
     private String errorMsg;
     private Stats stats;
@@ -139,6 +147,14 @@ public class ScanReport {
 
     public void setAiSummary(String aiSummary) {
         this.aiSummary = aiSummary;
+    }
+
+    public AiReview getAiReview() {
+        return aiReview;
+    }
+
+    public void setAiReview(AiReview aiReview) {
+        this.aiReview = aiReview;
     }
 
     public String getStatus() {

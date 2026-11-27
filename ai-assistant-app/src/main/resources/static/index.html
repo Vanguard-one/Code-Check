@@ -3399,6 +3399,332 @@ a:hover {
   border-radius: 14px;
 }
 
+/* ============================================================
+   对话内检测卡片（AI 小助手里发地址后的结果摘要）
+   ============================================================ */
+
+/*
+ * 卡片跟消息列同宽（`--chat-col`），左对齐不带头像：
+ * 它是「系统对你这次请求的回复」，不是某个角色说的话。
+ * 上边距比普通消息大一点，让它在对话流里能一眼分辨出「这是一块结果」。
+ */
+.chat-scan {
+  max-width: var(--chat-col);
+  margin: 18px auto 4px;
+  padding: 14px 16px;
+  background: var(--panel-bg);
+  border: 1px solid var(--card-border);
+  border-radius: 14px;
+  box-shadow: 0 6px 20px rgba(15, 47, 87, 0.06);
+}
+
+.cs-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--card-border);
+}
+
+/* 状态点：一处颜色同时表达「跑着 / 好了 / 挂了」，比三套图标省地方 */
+.cs-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--text-3);
+}
+
+.cs-dot.is-running {
+  background: var(--primary);
+  animation: cs-pulse 1.2s ease-in-out infinite;
+}
+
+.cs-dot.is-done {
+  background: #12b0a0;
+}
+
+.cs-dot.is-error {
+  background: var(--risk-d);
+}
+
+@keyframes cs-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+
+.cs-repo {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cs-state {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.cs-body {
+  padding-top: 12px;
+}
+
+/* ---------- 进行中 ---------- */
+
+.cs-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(37, 99, 235, 0.12);
+  overflow: hidden;
+}
+
+.cs-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--primary);
+  transition: width 0.35s ease;
+}
+
+.cs-line {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--text-1);
+}
+
+.cs-sub {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.cs-error {
+  margin: 0;
+  font-size: 13px;
+  color: var(--risk-d);
+}
+
+/* ---------- 结果：分数 + 四维 ---------- */
+
+.cs-score-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* 比检测视图的 88px 小一圈：卡片是摘要，细节留给完整报告 */
+.cs-ring {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid var(--primary);
+  border-radius: 50%;
+  color: var(--primary);
+  background: rgba(255, 255, 255, 0.7);
+}
+
+.cs-num {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.cs-den {
+  font-size: 9px;
+  opacity: 0.6;
+  margin-top: 1px;
+}
+
+.cs-meta {
+  min-width: 0;
+}
+
+.cs-verdict {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.cs-dims {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 18px;
+  margin-top: 12px;
+}
+
+.cs-dim {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.cs-dim-label {
+  flex: none;
+  width: 26px;
+}
+
+.cs-dim-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(37, 99, 235, 0.1);
+  overflow: hidden;
+}
+
+.cs-dim-track i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--primary);
+}
+
+.cs-dim-val {
+  flex: none;
+  width: 18px;
+  text-align: right;
+  color: var(--text-3);
+}
+
+/* ---------- Top3 风险 ---------- */
+
+.cs-findings {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cs-finding {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.cs-f-msg {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-1);
+}
+
+.cs-f-file {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--text-3);
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 接入建议 ---------- */
+
+.cs-ai {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(37, 99, 235, 0.04);
+  border: 1px solid rgba(37, 99, 235, 0.1);
+}
+
+.cs-ai-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+/*
+ * 产出源标签。`AI` 与 `规则生成` 必须视觉可分：
+ * 两者的可信度与可复现性不同，混在一起显示等于暗示「规则也是 AI 判断的」。
+ */
+.cs-ai-src {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  border: 1px solid transparent;
+}
+
+.cs-ai-src.is-ai {
+  color: var(--primary-dark);
+  background: var(--primary-soft);
+  border-color: rgba(37, 99, 235, 0.2);
+}
+
+.cs-ai-src.is-rule {
+  color: var(--text-2);
+  background: rgba(100, 116, 139, 0.1);
+  border-color: rgba(100, 116, 139, 0.2);
+}
+
+.cs-ai-src.is-wait {
+  color: var(--text-3);
+  background: transparent;
+  border-color: var(--card-border);
+}
+
+.cs-ai-summary {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-1);
+}
+
+.cs-ai-hints {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--text-2);
+}
+
+.cs-ai-wait {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.cs-ops {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+
+/* 独立成块时（地址检测视图 / 报告详情）与上方内容拉开距离；卡片内不需要，那里有父级间距 */
+.ai-block {
+  margin-top: 18px;
+}
+
+@media (max-width: 560px) {
+  .cs-dims {
+    grid-template-columns: 1fr;
+  }
+
+  .cs-f-file {
+    display: none;
+  }
+}
+
 /* ---------- 风险清单 ---------- */
 .list-title {
   margin: 20px 0 10px;
@@ -4102,6 +4428,100 @@ a:hover {
           </div>
           <RoleAvatar v-if="m.role === 'user'" class="msg-face" role="user" :size="36" />
         </div>
+
+        <!--
+          检测结果卡片 —— 只在 AI 小助手里发地址时出现。
+
+          与「地址检测」视图共用同一份 `scan` 状态、同一套引擎，差别只在呈现：
+          这里是对话里的一张摘要卡（分数 / 四维 / Top3 / 接入建议），跑完能接着问；
+          图表与全量清单仍在检测视图，点底部按钮过去。
+
+          条件直接盯 scan 的三个状态，而不是某个「是不是从对话发起的」标记：
+          卡片该不该出现，取决于这段会话里有没有发生过检测，与导航无关。
+        -->
+        <div v-if="scan.running || scan.result || scan.error" class="chat-scan">
+          <div class="cs-head">
+            <span class="cs-dot" :class="'is-' + scanState" aria-hidden="true"></span>
+            <span class="cs-repo">{{ scan.repoName || scan.repo || '仓库检测' }}</span>
+            <span class="cs-state" :class="'is-' + scanState">{{ scanStateText }}</span>
+          </div>
+
+          <!-- 进行中 -->
+          <div v-if="scan.running" class="cs-body">
+            <div class="cs-bar" role="progressbar" :aria-valuenow="scanProgress">
+              <span :style="{ width: scanProgress + '%' }"></span>
+            </div>
+            <p class="cs-line">{{ scan.message || '正在准备…' }}</p>
+            <p class="cs-sub mono">{{ scanStageLabel }} · {{ scan.stageIndex + 1 }}/{{ SCAN_STAGES.length }}</p>
+          </div>
+
+          <!-- 失败 -->
+          <div v-else-if="scan.error" class="cs-body">
+            <p class="cs-error">{{ scan.error }}</p>
+            <p class="cs-sub">检查地址是否正确、仓库是否为公开状态，然后在输入框里重发一次。</p>
+          </div>
+
+          <!-- 结果 -->
+          <div v-else class="cs-body">
+            <div class="cs-score-row">
+              <div class="cs-ring" :class="'grade-' + scan.result.grade">
+                <span class="cs-num">{{ scan.result.score }}</span>
+                <span class="cs-den">/100</span>
+              </div>
+              <div class="cs-meta">
+                <p class="cs-verdict">{{ scan.ai ? scan.ai.verdictLabel : scan.result.gradeLabel }}</p>
+                <p class="cs-sub">
+                  commit {{ scan.result.commitSha ? scan.result.commitSha.slice(0, 7) : 'unknown' }}
+                  · {{ scan.result.findingCount }} 项
+                  · 高危 {{ scan.result.counts.HIGH }} / 中危 {{ scan.result.counts.MEDIUM }}
+                </p>
+              </div>
+            </div>
+
+            <div class="cs-dims">
+              <div v-for="d in dimBars(scan.result.breakdown)" :key="d.key" class="cs-dim">
+                <span class="cs-dim-label">{{ d.shortLabel }}</span>
+                <span class="cs-dim-track"><i :style="{ width: (d.value / 25 * 100) + '%' }"></i></span>
+                <span class="cs-dim-val mono">{{ d.value }}</span>
+              </div>
+            </div>
+
+            <div v-if="chatScanFindings.length" class="cs-findings">
+              <div v-for="f in chatScanFindings" :key="f.id" class="cs-finding">
+                <span class="sev-tag" :class="'sev-' + f.severity">{{ f.severity }}</span>
+                <span class="cs-f-msg">{{ f.message }}</span>
+                <span class="cs-f-file mono">{{ f.file }}<template v-if="f.line">:{{ f.line }}</template></span>
+              </div>
+            </div>
+
+            <!-- 接入建议：AI 是旁路，分数先到、建议后到 -->
+            <div class="cs-ai">
+              <div class="cs-ai-head">
+                <span>接入建议</span>
+                <span v-if="scan.ai" class="cs-ai-src" :class="scan.ai.mode === 'AI' ? 'is-ai' : 'is-rule'">
+                  {{ scan.ai.mode === 'AI' ? 'AI · ' + scan.ai.model : '规则生成' }}
+                </span>
+                <span v-else class="cs-ai-src is-wait">生成中…</span>
+              </div>
+              <template v-if="scan.ai">
+                <p class="cs-ai-summary">{{ scan.ai.summary }}</p>
+                <ol v-if="scan.ai.hints.length" class="cs-ai-hints">
+                  <li v-for="(h, hi) in scan.ai.hints" :key="hi">{{ h }}</li>
+                </ol>
+              </template>
+              <p v-else class="cs-ai-wait">
+                <span class="think-spin" aria-hidden="true"></span>
+                <span>正在根据检测结果整理改造顺序…</span>
+              </p>
+            </div>
+
+            <div class="cs-ops">
+              <button type="button" class="btn btn-primary" @click="openDetectDetail">
+                查看完整报告
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!--
@@ -4170,6 +4590,20 @@ a:hover {
               </div>
             </div>
             <p v-else class="detect-sub">这份报告没有发现风险项。</p>
+
+            <!-- 历史报告里的建议。旧报告（生成时还没这个功能）没有 aiReview，整块不出现。 -->
+            <div v-if="detailAi" class="cs-ai ai-block">
+              <div class="cs-ai-head">
+                <span>接入建议</span>
+                <span class="cs-ai-src" :class="detailAi.mode === 'AI' ? 'is-ai' : 'is-rule'">
+                  {{ detailAi.mode === 'AI' ? 'AI · ' + detailAi.model : '规则生成' }}
+                </span>
+              </div>
+              <p class="cs-ai-summary">{{ detailAi.summary }}</p>
+              <ol v-if="detailAi.hints.length" class="cs-ai-hints">
+                <li v-for="(h, hi) in detailAi.hints" :key="hi">{{ h }}</li>
+              </ol>
+            </div>
           </template>
 
           <!-- ============ 列表态 ============ -->
@@ -4308,6 +4742,23 @@ a:hover {
                 <span class="ded-points">{{ d.points }}</span>
                 <span class="ded-reason">{{ d.reason }}</span>
               </div>
+            </div>
+
+            <!--
+              接入建议：与 AI 小助手卡片共用同一套 .cs-ai 样式。
+              数据优先取 SSE 推来的 scan.ai（本次检测最新），刷新后从报告的 aiReview 读。
+            -->
+            <div v-if="detectAi" class="cs-ai ai-block">
+              <div class="cs-ai-head">
+                <span>接入建议</span>
+                <span class="cs-ai-src" :class="detectAi.mode === 'AI' ? 'is-ai' : 'is-rule'">
+                  {{ detectAi.mode === 'AI' ? 'AI · ' + detectAi.model : '规则生成' }}
+                </span>
+              </div>
+              <p class="cs-ai-summary">{{ detectAi.summary }}</p>
+              <ol v-if="detectAi.hints.length" class="cs-ai-hints">
+                <li v-for="(h, hi) in detectAi.hints" :key="hi">{{ h }}</li>
+              </ol>
             </div>
           </div>
 
@@ -4625,7 +5076,8 @@ a:hover {
 
       <!-- 边界声明：把「这个工具查不出什么」写在明处，比让它显得万能更有说服力 -->
       <p class="side-footnote">
-        只扫工作区，<strong>不读提交历史</strong>；仅支持公开 GitHub 仓库。评分来自四类确定性规则，不含 AI 判断。
+        只扫工作区，<strong>不读提交历史</strong>；仅支持公开 GitHub 仓库。评分来自四类确定性规则，
+        AI 只补充接入建议与改造顺序，<strong>不参与打分</strong>。
       </p>
     </aside>
 
@@ -7238,6 +7690,7 @@ const OrbNoise = {
           { key: 'PATH', label: '检测硬编码路径' },
           { key: 'SECRET', label: '扫描密钥与敏感信息' },
           { key: 'SCORE', label: '计算接入就绪度' },
+          { key: 'AI', label: '生成接入建议' },
       ];
 
       const scan = reactive({
@@ -7250,6 +7703,8 @@ const OrbNoise = {
           message: '',
           findings: [],
           result: null,
+          /** 接入建议（{@code ai} 事件）。done 之后才到，可能一直为 null（旧后端） */
+          ai: null,
           error: '',
       });
 
@@ -7313,6 +7768,67 @@ const OrbNoise = {
               { key: 'sec', label: '安全合规', shortLabel: '安全', value: b.securityScore },
           ];
       }
+
+      /* ==================== 对话内检测卡片 ==================== */
+
+      /** 卡片头部的三态：进行中 / 失败 / 已完成 */
+      const scanState = computed(() => {
+          if (scan.running)
+              return 'running';
+          return scan.error ? 'error' : 'done';
+      });
+
+      const scanStateText = computed(() => ({
+          running: '检测中',
+          error: '检测失败',
+          done: '已完成',
+      }[scanState.value]));
+
+      /**
+       * 进度百分比。
+       *
+       * <p>用 `stageIndex + 1` 而不是 `stageIndex`：阶段是「正在做第 N 项」，
+       * 一开工第一格就该有进度，否则第 1 阶段整段时间进度条都是空的，像卡住了。
+       */
+      const scanProgress = computed(() => {
+          if (!scan.running)
+              return 100;
+          const total = SCAN_STAGES.length;
+          return Math.min(100, Math.round(((scan.stageIndex + 1) / total) * 100));
+      });
+
+      const scanStageLabel = computed(() => {
+          const s = SCAN_STAGES[scan.stageIndex];
+          return s ? s.label : '';
+      });
+
+      /**
+       * 卡片里只列前 3 条风险。
+       *
+       * <p>优先用报告详情里的全量清单（`scan.result.findings`，后端已按严重度排序），
+       * 拿不到才退回 SSE 推送的那几条 —— 后者有 10 条上限，且断流时会缺。
+       */
+      const chatScanFindings = computed(() => {
+          const list = (scan.result && scan.result.findings) || scan.findings || [];
+          return list.slice(0, 3);
+      });
+
+      /** 「查看完整报告」：切到地址检测视图看图表与全量清单。卡片是摘要，不是替代品。 */
+      function openDetectDetail() {
+          activeNav.value = 'detect';
+      }
+
+      /**
+       * 地址检测视图用的建议。
+       *
+       * <p>两个来源按优先级取：本次检测先由 SSE 推来（{@code scan.ai}，最新），
+       * 页面刷新或从历史里恢复后 SSE 早已结束，改从报告本身读（{@code aiReview}）。
+       * 只认一个来源的话，刷新一次建议就消失了。
+       */
+      const detectAi = computed(() => scan.ai || (scan.result && scan.result.aiReview) || null);
+
+      /** 历史报告详情用的建议。旧报告没有这个字段，返回 null，整块不渲染。 */
+      const detailAi = computed(() => (reportDetail.value && reportDetail.value.aiReview) || null);
 
       function countBySeverity(list) {
           const c = { HIGH: 0, MEDIUM: 0, LOW: 0 };
@@ -7390,7 +7906,7 @@ const OrbNoise = {
       }
 
       /** 发起一次检测。source 只用于显示，检测链路与入口无关。 */
-      async function startScan() {
+      async function startScan(opts) {
           const url = input.value.trim();
           if (!url) {
               message.error('请先粘贴仓库地址');
@@ -7404,6 +7920,15 @@ const OrbNoise = {
           }
           if (scan.running) return;
 
+          /*
+           * `stay` 为 true 时不切到「地址检测」视图。
+           *
+           * 从 AI 小助手里发地址的用户，预期是「在这段对话里得到结论」——
+           * 把他甩到另一个视图，等于中断了他正在进行的会话。结果卡片就渲染在
+           * 消息流末尾（见模板里的 .chat-scan），检测能力仍然是同一套引擎。
+           */
+          const stay = !!(opts && opts.stay);
+
           scan.running = true;
           scan.repo = url;
           scan.repoName = '';
@@ -7413,10 +7938,18 @@ const OrbNoise = {
           scan.message = '';
           scan.findings = [];
           scan.result = null;
+          // 上一轮的 AI 建议必须一起清掉：否则新一轮检测期间，卡片上还挂着旧仓库的结论
+          scan.ai = null;
           scan.error = '';
-          activeNav.value = 'detect';
+          if (!stay) {
+              activeNav.value = 'detect';
+          }
           input.value = '';
           await nextTick();
+          if (stay) {
+              // 卡片刚插到消息流末尾，不滚一下用户可能看不到自己这次检测
+              scheduleScrollToBottom();
+          }
 
           try {
               await scanStream(url, {
@@ -7441,9 +7974,16 @@ const OrbNoise = {
                           detail.counts = countBySeverity(detail.findings || []);
                           detail.durationMs = detail.stats ? detail.stats.durationMs : 0;
                           scan.result = detail;
+                          // 分数先到、建议后到：卡片立刻可用，建议区自己显示「生成中」
+                          if (detail.aiReview) scan.ai = detail.aiReview;
                       } catch {
                           scan.error = '检测已完成，但读取报告详情失败，请到「检测报告」查看';
                       }
+                      if (stay) scheduleScrollToBottom();
+                  },
+                  ai(d) {
+                      scan.ai = d;
+                      if (stay) scheduleScrollToBottom();
                   },
                   error(d) {
                       scan.error = d.message || '检测失败';
@@ -7728,7 +8268,8 @@ const OrbNoise = {
           const looksLikeRepo = /^https?:\/\/(www\.)?github\.com\/[^/\s]+\/[^/\s]+/i.test(text)
               || /^(www\.)?github\.com\/[^/\s]+\/[^/\s]+/i.test(text);
           if (looksLikeRepo) {
-              startScan();
+              // 在 AI 小助手里检测：留在当前视图，结果以卡片形式接在消息流末尾
+              startScan({ stay: true });
               return;
           }
           onSend();
@@ -8081,6 +8622,7 @@ const OrbNoise = {
           scan.message = '';
           scan.findings = [];
           scan.result = null;
+          scan.ai = null;
           scan.error = '';
       }
       /**
@@ -8268,6 +8810,15 @@ const OrbNoise = {
             gradeOfScore,
             dimLabel,
             dimBars,
+            /* ---- 对话内检测卡片 ---- */
+            scanState,
+            scanStateText,
+            scanProgress,
+            scanStageLabel,
+            chatScanFindings,
+            openDetectDetail,
+            detectAi,
+            detailAi,
             NEAR_BOTTOM_PX,
             stickToBottom,
             scrollRaf,

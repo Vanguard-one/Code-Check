@@ -40,3 +40,31 @@ repo-check:
   store:
     # 报告 JSON 落盘目录，重启后从这里恢复历史
     dir: ./data/reports
+
+# ---------------------------------------------------------------------------
+# 接入建议用的模型（OpenAI 兼容协议）。
+#
+# 不配 key 也能跑：所有调用自动走规则降级，报告里标注 mode=RULE，
+# 界面显示「规则生成」。配了 key 就是真实模型结论，标注 mode=AI。
+#
+# 密钥只从环境变量读，不要写在这里 —— 本工具自己的 SEC-KEY 规则会命中，
+# 而且一份「检查别人泄露凭据」的项目自带明文 key 提交，实在说不过去。
+#
+#   Windows PowerShell:  $env:REPO_CHECK_AI_KEY="sk-..."
+#   Linux / macOS:       export REPO_CHECK_AI_KEY="sk-..."
+#
+# 换供应商只改 base-url + model，代码不动：
+#   DeepSeek     https://api.deepseek.com/v1                        deepseek-chat
+#   通义兼容模式  https://dashscope.aliyuncs.com/compatible-mode/v1  qwen-plus
+#   智谱         https://open.bigmodel.cn/api/paas/v4               glm-4-flash
+#   OpenAI       https://api.openai.com/v1                          gpt-4o-mini
+# ---------------------------------------------------------------------------
+ai:
+  enabled: true
+  base-url: ${REPO_CHECK_AI_BASE_URL:https://api.deepseek.com/v1}
+  model: ${REPO_CHECK_AI_MODEL:deepseek-chat}
+  api-key: ${REPO_CHECK_AI_KEY:}
+  # 到点就降级，不让一次检测挂在模型上
+  timeout-seconds: 20
+  temperature: 0.2
+  max-tokens: 700

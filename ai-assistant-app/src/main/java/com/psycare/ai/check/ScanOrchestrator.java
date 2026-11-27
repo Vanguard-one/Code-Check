@@ -22,8 +22,8 @@ import java.util.UUID;
  * 检测编排器。两个入口（AI 小助手 / 地址检测）调的都是这里，没有第二套流程。
  *
  * <p>阶段顺序是硬约定，前端进度条按同样顺序渲染：
- * {@code FETCH → STRUCTURE → DOC → WINDOWS → PATH → SECRET → SCORE}。
- * 改动顺序必须同步改前端 {@code STAGES} 常量，否则进度条会错位。
+ * {@code FETCH → STRUCTURE → DOC → WINDOWS → PATH → SECRET → SCORE → AI}。
+ * 改动顺序必须同步改前端 {@code SCAN_STAGES} 常量，否则进度条会错位。
  *
  * <p>异常处理原则：<b>任何失败都必须变成一帧 error，而不是让连接静默断开。</b>
  * 浏览器侧只看到"转圈然后没了"，用户完全无法判断是网络问题还是代码问题。
@@ -35,7 +35,7 @@ public class ScanOrchestrator {
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     /** 阶段总数，与前端进度条一致。 */
-    private static final int TOTAL_STAGES = 7;
+    private static final int TOTAL_STAGES = 8;
 
     /** 逐条推给前端的发现项上限，剩下的只在最终报告里出现。 */
     private static final int LIVE_FINDING_LIMIT = 10;
@@ -47,6 +47,7 @@ public class ScanOrchestrator {
     private final SecretChecker secretChecker;
     private final ScoreCalculator scoreCalculator;
     private final ReportStore reportStore;
+    private final AiReviewService aiReviewService;
     private final ObjectMapper mapper;
 
     public ScanOrchestrator(RepoFetchService fetchService,
@@ -56,6 +57,7 @@ public class ScanOrchestrator {
                             SecretChecker secretChecker,
                             ScoreCalculator scoreCalculator,
                             ReportStore reportStore,
+                            AiReviewService aiReviewService,
                             ObjectMapper mapper) {
         this.fetchService = fetchService;
         this.docChecker = docChecker;
@@ -64,6 +66,7 @@ public class ScanOrchestrator {
         this.secretChecker = secretChecker;
         this.scoreCalculator = scoreCalculator;
         this.reportStore = reportStore;
+        this.aiReviewService = aiReviewService;
         this.mapper = mapper;
     }
 
@@ -178,6 +181,26 @@ public class ScanOrchestrator {
                     "counts", counts(findings),
                     "durationMs", stats.getDurationMs()
             ));
+
+            /*
+             * ---- 8. 接入建议 ----
+             *
+             * 刻意排在 done 之后：分数和风险清单此时已经推给前端、也已经落盘，
+             * 用户能立刻看到结果。建议是「附加信息」，晚几秒到达不影响判断，
+             * 而把它放在 done 之前会让整屏卡在「检测中」，体验差得多。
+             *
+             * AiReviewService 保证不抛异常（内部已降级），所以这里不需要 try ——
+             * 一旦它真的漏了异常，让它冒到外层 catch 反而会掩盖「检测已成功」这个事实。
+             */
+            stage(sse, "AI", 8, "正在生成接入建议");
+            AiReview aiReview = aiReviewService.review(report);
+            report.setAiReview(aiReview);
+            report.setAiSummary(aiReview.getSummary());
+            reportStore.save(report);
+            stage(sse, "AI", 8, "AI".equals(aiReview.getMode())
+                    ? "建议已生成（" + aiReview.getModel() + "）"
+                    : "建议已生成（规则版，未接入模型）");
+            send(sse, "ai", aiReview);
 
         } catch (StreamClosedException e) {
             // 浏览器已经断开（关页面 / 刷新），此时再写任何帧都会继续抛，直接收工
